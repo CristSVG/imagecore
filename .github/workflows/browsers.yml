@@ -1,31 +1,45 @@
 name: Other browsers
+
+# Runs beside publishing without holding it up. WebKit is the engine in Safari.
+# Firefox needs a window for WebGL2 on GitHub's Linux machines, and is far too slow on its Macs.
 on:
   push:
-    branches: ['claude/**']
+    branches: [main, 'claude/**']
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: browsers-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  try:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+  test:
+    name: ${{ matrix.browser }} (${{ matrix.part }})
+    runs-on: ${{ matrix.browser == 'webkit' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: mac-hidden, os: macos-latest, headed: '', pre: '' }
-          - { name: mac-window, os: macos-latest, headed: '1', pre: '' }
-          - { name: linux-window, os: ubuntu-latest, headed: '1', pre: 'xvfb-run -a' }
+        browser: [firefox, webkit]
+        part: [1, 2]
     env:
-      TEST_BROWSER: firefox
-      HEADED: ${{ matrix.headed }}
+      TEST_BROWSER: ${{ matrix.browser }}
+      HEADED: ${{ matrix.browser == 'firefox' && '1' || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
-        with: { node-version: 22, cache: npm }
+        with:
+          node-version: 22
+          cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps firefox
-      - if: runner.os == 'Linux'
-        run: sudo apt-get install -y libegl1 libgl1-mesa-dri libgles2 libegl-mesa0
-      - timeout-minutes: 4
-        run: ${{ matrix.pre }} npx playwright test -g "halo|solid|on a phone" --reporter=list --timeout=60000 --workers=2
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - if: matrix.browser == 'firefox'
+        run: sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri libgles2
+      - run: ${{ matrix.browser == 'firefox' && 'xvfb-run -a' || '' }} npm run test:browser -- --shard=${{ matrix.part }}/2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.browser }}-${{ matrix.part }}
+          path: test-results
