@@ -72,7 +72,7 @@ test('a circle mask is placed on the photo, and a curve is bent', async ({ page 
   await expect(page.locator('.curve .point')).toHaveCount(2);
 });
 
-test('saved looks survive a reload, can be changed and deleted', async ({ page }) => {
+test('a saved look survives a reload', async ({ page }) => {
   await page.goto('/');
   await openSample(page);
   await button(page, 'Camcorder').click();
@@ -88,6 +88,14 @@ test('saved looks survive a reload, can be changed and deleted', async ({ page }
   await openSample(page);
   await button(page, 'Summer tape').click();
   expect(await canvasBytes(page)).toBe(picture);
+});
+
+test('a saved look can be changed and deleted', async ({ page }) => {
+  await page.goto('/');
+  await openSample(page);
+  await button(page, 'Save or share').click();
+  await page.getByLabel('Name').fill('Summer tape');
+  await button(page, 'Save look').click();
 
   await page.getByRole('spinbutton', { name: 'Intensity value' }).fill('40');
   await page.keyboard.press('Tab');
@@ -103,9 +111,14 @@ test('saved looks survive a reload, can be changed and deleted', async ({ page }
   await button(page, 'Delete').click();
   await button(page, 'Delete for good?').click();
   await expect(button(page, 'Summer tape')).toHaveCount(0);
-  await page.reload();
-  await openSample(page);
-  await expect(button(page, 'Summer tape')).toHaveCount(0);
+  const kept = await page.evaluate(() => new Promise((done) => {
+    const opening = indexedDB.open('imagecore', 1);
+    opening.onsuccess = () => {
+      const all = opening.result.transaction('looks').objectStore('looks').getAll();
+      all.onsuccess = () => done(all.result.length);
+    };
+  }));
+  expect(kept).toBe(0);
 });
 
 test('a shared link brings the same picture to a new visitor', async ({ page, browser }) => {
