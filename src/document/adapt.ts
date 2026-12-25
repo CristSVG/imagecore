@@ -38,5 +38,5 @@ export function measureAdapt(data: Uint8ClampedArray): Layer {
     params.red = correct(r);
     params.blue = correct(b);
   }
-  return { key: 'adapt', effect: 'adapt', on: true, opacity: 1, params };
+  return { key: 'adapt', effect: 'adapt', on: true, opacity: 1, blend: 'normal', mask: null, params };
 }

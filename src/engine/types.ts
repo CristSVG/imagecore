@@ -1,3 +1,6 @@
+import type { BlendMode } from './blend';
+import type { Mask } from './masks';
+
 export type Tex = { tex: WebGLTexture; fbo: WebGLFramebuffer | null; w: number; h: number };
 export type UniformValue = number | readonly number[] | Tex;
 export type Uniforms = Record<string, UniformValue>;
@@ -5,7 +8,12 @@ export type Uniforms = Record<string, UniformValue>;
 export type ParamValue = number | string;
 export type Params = Record<string, ParamValue>;
 
-type Base = { key: string; label: string };
+type Base = {
+  key: string;
+  label: string;
+  /** An effect with sections shows one at a time, such as one channel's curve. */
+  section?: string;
+};
 export type RangeParam = Base & {
   type: 'range'; min: number; max: number; def: number;
   /** Multiplier between the stored value and the number shown to the user. */
@@ -17,7 +25,13 @@ export type ColorParam = Base & { type: 'color'; def: string };
 export type ChoiceParam = Base & { type: 'choice'; options: string[]; def: number };
 export type TextParam = Base & { type: 'text'; def: string; maxLength: number };
 export type SeedParam = Base & { type: 'seed'; def: number };
-export type ParamDef = RangeParam | ColorParam | ChoiceParam | TextParam | SeedParam;
+/** Points of a tone curve, see curve.ts. */
+export type CurveParam = Base & { type: 'curve'; def: string };
+/** A color direction, "x,y" within a circle of radius 1. */
+export type WheelParam = Base & { type: 'wheel'; def: string };
+/** The id of a loaded color table, or nothing. */
+export type LutParam = Base & { type: 'lut'; def: string };
+export type ParamDef = CurveParam | WheelParam | LutParam | RangeParam | ColorParam | ChoiceParam | TextParam | SeedParam;
 
 /** Tools an effect uses to build helper textures from the picture it receives. */
 export type AuxTools = {
@@ -30,6 +44,8 @@ export type AuxTools = {
   blur(input: Tex, sigma: number): Tex;
   /** Shrinks by area averaging. */
   shrink(input: Tex, w: number, h: number): Tex;
+  /** A texture of plain numbers, four per pixel. */
+  data(values: Float32Array, w: number, h: number): Tex;
   upload(canvas: HTMLCanvasElement): Tex;
   release(...tex: Tex[]): void;
 };
@@ -60,5 +76,7 @@ export type Layer = {
   effect: string;
   on: boolean;
   opacity: number;
+  blend: BlendMode;
+  mask: Mask | null;
   params: Params;
 };

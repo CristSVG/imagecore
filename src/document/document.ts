@@ -3,16 +3,24 @@ import { findCore, type Core } from '../cores';
 import type { RecipeLayer } from '../cores/types';
 import { defaultParams, effects } from '../effects';
 import type { Layer, ParamValue } from '../engine/types';
+import { cleanValue } from './values';
+
+/** A second look laid over this one. Its layers are copied in, so later changes to it do not reach here. */
+export type Mix = { look: string; name: string; amount: number; layers: Layer[] };
 
 /** Everything about an edit except the photo itself. Plain JSON. */
 export type Doc = {
   version: 1;
+  /** The core this grew from, whose sliders it has. */
   core: string | null;
+  /** What is picked in the strip: a core, a saved look, or nothing. */
+  look: string | null;
   /** 0..1, how much of the finished look replaces the original. */
   intensity: number;
   /** 0..1 per vibe; 0.5 is the recipe as written. */
   vibes: Record<string, number>;
   layers: Layer[];
+  mix: Mix | null;
   crop: Crop;
   /** Even out the photo's exposure and white balance before the core. */
   adapt: boolean;
@@ -25,6 +33,8 @@ const toLayer = (l: RecipeLayer): Layer => ({
   effect: l.effect,
   on: l.on ?? true,
   opacity: l.opacity ?? 1,
+  blend: 'normal',
+  mask: null,
   params: { ...defaultParams(l.effect), ...l.params },
 });
 
@@ -36,16 +46,37 @@ export function createDoc(coreId: string | null, photo: PhotoSettings = { crop: 
   return {
     version: 1,
     core: core?.id ?? null,
+    look: core?.id ?? null,
     intensity: 1,
     vibes: Object.fromEntries((core?.vibes ?? []).map((v) => [v.id, 0.5])),
     layers: (core?.layers ?? []).map(toLayer),
+    mix: null,
     crop: { ...photo.crop },
     adapt: photo.adapt,
   };
 }
 
+const isFinish = (l: Layer) => !!(effects[l.effect].overlay || effects[l.effect].frame);
+
+/** The second look as it is drawn: its own text and frame left out and this look's text put on,
+ *  so the text stays solid however the two are mixed. */
+export const mixLayers = (doc: Pick<Doc, 'layers' | 'mix'>): Layer[] => [
+  ...(doc.mix?.layers ?? []).filter((l) => !isFinish(l)),
+  ...doc.layers.filter((l) => effects[l.effect].overlay),
+];
+
+/** Where a new effect goes: last, but under any text or frame that ends the stack. */
+export function newLayerIndex(layers: Layer[]): number {
+  let index = layers.length;
+  while (index > 0 && isFinish(layers[index - 1])) index--;
+  return index;
+}
+
+export const newLayer = (effect: string, key: string): Layer =>
+  ({ key, effect, on: true, opacity: 1, blend: 'normal', mask: null, params: defaultParams(effect) });
+
 /** The value a setting has in the untouched core. */
-export function recipeValue(core: Core, layerKey: string, param: string): ParamValue {
+function recipeValue(core: Core, layerKey: string, param: string): ParamValue {
   const layer = core.layers.find((l) => keyOf(l) === layerKey)!;
   return layer.params?.[param] ?? defaultParams(layer.effect)[param];
 }
@@ -105,10 +136,8 @@ export function coreProblems(core: Core): string[] {
   if (new Set(keys).size !== keys.length) problems.push('two layers share a key');
   const inRange = (effect: string, key: string, value: ParamValue, where: string) => {
     const def = effects[effect]?.params.find((p) => p.key === key);
-    if (!def) return problems.push(`${where}: no setting "${key}" on "${effect}"`);
-    if (def.type === 'range' && !(Number(value) >= def.min && Number(value) <= def.max)) problems.push(`${where}: ${value} is out of range`);
-    if (def.type === 'color' && !/^#[0-9a-f]{6}$/i.test(String(value))) problems.push(`${where}: ${value} is not a color`);
-    if (def.type === 'choice' && !def.options[Number(value)]) problems.push(`${where}: no option ${value}`);
+    if (!def) problems.push(`${where}: no setting "${key}" on "${effect}"`);
+    else if (cleanValue(def, value) !== value) problems.push(`${where}: ${value} is not allowed`);
   };
   for (const l of core.layers) {
     if (!effects[l.effect]) problems.push(`unknown effect "${l.effect}"`);

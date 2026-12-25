@@ -7,12 +7,13 @@ import { frame } from './frame';
 import { bloom, halation, smear, softFocus } from './glow';
 import { aberration, edgeBlur, flash, vignette } from './lens';
 import { colorBalance, light, split } from './light';
+import { curves, hsl, lut, wheels } from './grade';
 import { bubbles, flare, gloss, iridescence, sparkle } from './shine';
 import { stamp } from './stamp';
 import { ghost, scanlines, signal, tracking } from './tape';
 
 const all: EffectDef[] = [
-  light, flash, colorBalance, split, bloom, softFocus, halation, vignette, aberration, edgeBlur,
+  light, flash, colorBalance, split, curves, wheels, hsl, lut, bloom, softFocus, halation, vignette, aberration, edgeBlur,
   grain, leak, dyeFade, dust, develop, clarity, haze, echo, sparkle, iridescence, flare, bubbles, gloss, signal, ghost, scanlines, tracking, sensorNoise, smear, sharpen, compress, depth, stamp, frame, adapt,
 ];
 

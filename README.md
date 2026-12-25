@@ -32,6 +32,10 @@ Describe its settings and shader in `src/effects/` and add it to `src/effects/in
 - Mark text as `overlay`, so it stays solid when the intensity is lowered.
 - If the shader reads other pixels, declare how far in `reach`. For wide blurs, build a helper texture in `aux` instead.
 
+## Saved looks and links
+
+Saved looks and LUTs live in the browser's IndexedDB. A share link holds the whole look, compressed, after the `#`, so it never reaches a server. Everything read from a link or file goes through `readLook` in `src/document/look.ts`. When a setting is renamed or removed, raise the version there and convert old looks, so links people already shared keep working.
+
 ## Deploy
 
 Every push to `main` is tested and published by GitHub Actions. This needs one setting, once: **Settings > Pages > Source: GitHub Actions**.

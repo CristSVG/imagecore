@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { cores } from '../../src/cores';
 import { measureAdapt } from '../../src/document/adapt';
 import { cropMatrix, croppedSize, noCrop } from '../../src/document/crop';
-import { coreProblems, createDoc, setVibe, surprise, turnHue } from '../../src/document/document';
+import { fromLook, packLook, readLook, toLook } from '../../src/document/look';
+import { cleanValue } from '../../src/document/values';
+import { effects } from '../../src/effects';
+import { formatCurve, parseCurve, sampleCurve } from '../../src/effects/curve';
+import { parseCube, rememberLut } from '../../src/effects/lut';
+import { createMask } from '../../src/engine/masks';
+import { lookFromFile, lookFromHash, lookToFile, lookToHash } from '../../src/storage/share';
+import { coreProblems, createDoc, mixLayers, newLayer, newLayerIndex, setVibe, surprise, turnHue } from '../../src/document/document';
 import { History } from '../../src/document/history';
 import { frameLayout } from '../../src/engine/frame';
 import { fitWithin, planTiles, withMargin } from '../../src/engine/tiles';
@@ -153,5 +160,127 @@ describe('frame', () => {
   it('adds borders around the photo, scaled to its short side', () => {
     expect(frameLayout({ width: 0.1, bottom: 0.2 }, 400, 300)).toEqual({ w: 460, h: 420, x: 30, y: 30 });
     expect(frameLayout(undefined, 400, 300)).toEqual({ w: 400, h: 300, x: 0, y: 0 });
+  });
+});
+
+describe('looks', () => {
+  const edited = () => {
+    const doc = createDoc('camcorder');
+    doc.intensity = 0.4;
+    doc.layers.push({ ...newLayer('curves', 'curves'), blend: 'screen', opacity: 0.3, mask: { ...createMask('radial'), invert: true } });
+    doc.layers.at(-1)!.params.red = '0,0.1 0.5,0.7 1,1';
+    doc.mix = { look: 'opal', name: 'Opal', amount: 0.3, layers: createDoc('opal').layers };
+    return doc;
+  };
+
+  it('every core survives a link', async () => {
+    for (const core of cores) {
+      const look = toLook(createDoc(core.id), core.name);
+      const hash = await lookToHash(look);
+      expect(hash.length).toBeLessThan(2000);
+      expect(await lookFromHash(hash)).toEqual(look);
+    }
+  });
+
+  it('masks, blending and a second core survive a link and a file', async () => {
+    const look = toLook(edited(), 'Night & "day" \u00e4\u00f6');
+    expect(await lookFromHash(await lookToHash(look))).toEqual(look);
+    expect(lookFromFile(await lookToFile(look).text()).look).toEqual(look);
+    expect(fromLook(look, 'camcorder')).toEqual(edited());
+  });
+
+  it('a file carries its LUT', async () => {
+    const lut = parseCube('LUT_3D_SIZE 2\n' + '0.25 0.5 0.75\n'.repeat(8), 'flat.cube');
+    rememberLut(lut);
+    const doc = createDoc('halo');
+    doc.layers.push(newLayer('lut', 'lut'));
+    doc.layers.at(-1)!.params.table = lut.id;
+    const { luts } = lookFromFile(await lookToFile(toLook(doc, 'x')).text());
+    expect(luts[0].id).toBe(lut.id);
+    expect(luts[0].data[2]).toBeCloseTo(0.75, 4);
+  });
+
+  it('rebuilds hostile or damaged data into something safe', () => {
+    const look = readLook({
+      app: 'imagecore', version: 1, name: ' <b>x</b>  '.repeat(20), core: '__proto__', intensity: 9, vibes: [],
+      layers: [
+        { effect: 'constructor', key: 'a' }, { effect: 'adapt', key: 'b' }, null, 7,
+        { effect: 'light', key: 'same', opacity: -2, blend: 'evil', mask: { type: 'toString' }, params: { exposure: 1e9, contrast: 'NaN' } },
+        { effect: 'stamp', key: 'same', params: { text: 'y'.repeat(9999), color: 'url(x)' } },
+      ],
+    });
+    expect(look.name.length).toBeLessThanOrEqual(40);
+    expect(look.core).toBeNull();
+    expect(look.intensity).toBe(1);
+    expect(look.layers.map((l) => l.effect)).toEqual(['light', 'stamp']);
+    expect(new Set(look.layers.map((l) => l.key)).size).toBe(2);
+    expect(look.layers[0]).toMatchObject({ opacity: 0, blend: 'normal', mask: null, params: { exposure: 3, contrast: 0 } });
+    expect(String(look.layers[1].params.text)).toHaveLength(32);
+  });
+
+  it('explains links it cannot use', async () => {
+    expect(await lookFromHash('#other')).toBeNull();
+    const good = await lookToHash(toLook(createDoc('halo'), 'x'));
+    await expect(lookFromHash(good.slice(0, 80))).rejects.toThrow('incomplete');
+    await expect(lookFromHash('#look=' + 'A'.repeat(30_000))).rejects.toThrow('too large');
+    expect(() => readLook({ ...packLook(toLook(createDoc('halo'), 'x')), version: 2 })).toThrow('newer version');
+    expect(() => lookFromFile('{}')).toThrow('not an Imagecore look');
+  });
+});
+
+describe('stack', () => {
+  it('puts new effects under closing text and frames', () => {
+    const layers = ['light', 'grain', 'stamp', 'frame'].map((e) => newLayer(e, e));
+    expect(newLayerIndex(layers)).toBe(2);
+    expect(newLayerIndex([])).toBe(0);
+  });
+
+  it("mixes in a second core without its text or frame, keeping this look's text", () => {
+    const doc = createDoc('camcorder');
+    doc.mix = { look: 'instant', name: 'Instant', amount: 0.5, layers: createDoc('instant').layers };
+    const effectsUsed = mixLayers(doc).map((l) => l.effect);
+    expect(effectsUsed).not.toContain('frame');
+    expect(effectsUsed.at(-1)).toBe('stamp');
+  });
+
+  it('every default is a value its own setting accepts', () => {
+    for (const e of Object.values(effects)) for (const p of e.params) expect(cleanValue(p, p.def), `${e.id}.${p.key}`).toBe(p.def);
+  });
+});
+
+describe('curves', () => {
+  it('a straight curve changes nothing, and points are met exactly without overshoot', () => {
+    sampleCurve(parseCurve('0,0 1,1'), 11).forEach((y, i) => expect(y).toBeCloseTo(i / 10));
+    const samples = sampleCurve(parseCurve('0,0 0.4,0.9 0.6,0.9 1,1'), 101);
+    expect(samples[40]).toBeCloseTo(0.9);
+    expect(Math.max(...samples.slice(40, 61))).toBeLessThanOrEqual(0.9 + 1e-9);
+    samples.slice(1).forEach((y, i) => expect(y).toBeGreaterThanOrEqual(samples[i] - 1e-9));
+  });
+  it('falls back to a straight line', () => {
+    for (const bad of ['', 'x', '0,0', '1,0 0,1', '0,0 2,1']) expect(formatCurve(parseCurve(bad))).toBe('0,0 1,1');
+  });
+});
+
+describe('LUT files', () => {
+  const identity = (n: number) => {
+    const rows = [];
+    for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) rows.push([r, g, b].map((v) => v / (n - 1)).join(' '));
+    return rows.join('\n');
+  };
+  it('reads 3D tables, shrinking large ones', () => {
+    const lut = parseCube(`# note\nTITLE "Warm"\nLUT_3D_SIZE 40\n${identity(40)}`, 'a.cube');
+    expect([lut.name, lut.size]).toEqual(['Warm', 33]);
+    expect(lut.data[3]).toBeCloseTo(1 / 32, 4);
+  });
+  it('reads 1D tables', () => {
+    const lut = parseCube('LUT_1D_SIZE 2\n1 1 1\n0 0 0', 'invert.cube');
+    expect(lut.name).toBe('invert');
+    expect(lut.data[0]).toBeCloseTo(1);
+    expect(lut.data.at(-1)).toBeCloseTo(0);
+  });
+  it('refuses incomplete ones', () => {
+    for (const bad of ['', 'LUT_3D_SIZE 2\n0 0 0', 'LUT_3D_SIZE 2\n' + '0 0 x\n'.repeat(8), 'LUT_3D_SIZE 500']) {
+      expect(() => parseCube(bad, 'bad.cube')).toThrow('not a complete');
+    }
   });
 });

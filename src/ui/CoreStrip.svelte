@@ -3,10 +3,11 @@
   import type { Editor } from './editor.svelte';
 
   let { editor }: { editor: Editor } = $props();
-  const groups = [
+  const groups = $derived([
     { name: '', items: [{ id: '', name: 'Original' }] },
+    ...(editor.saved.length ? [{ name: 'Yours', items: editor.saved.map((s) => ({ id: s.id, name: s.look.name })) }] : []),
     ...(['Ethereal', 'Nostalgic'] as const).map((name) => ({ name, items: cores.filter((c) => c.family === name) })),
-  ];
+  ]);
 
   /** A mouse wheel only turns one way, so let it move the strip sideways. */
   function sideways(node: HTMLElement) {
@@ -21,7 +22,7 @@
 
   let nav: HTMLElement;
   $effect(() => {
-    void editor.doc.core;
+    void editor.doc.look;
     nav.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 
@@ -40,7 +41,7 @@
       <ul>
         {#each group.items as { id, name } (id)}
           <li>
-            <button class="mount" aria-pressed={(editor.doc.core ?? '') === id} onclick={() => editor.chooseCore(id || null)}>
+            <button class="mount" aria-pressed={(editor.doc.look ?? '') === id} onclick={() => editor.chooseCore(id || null)}>
               <span class="window"><canvas {@attach paint(editor.thumbs[id])} aria-hidden="true"></canvas></span>
               <span class="name {id}">{name}</span>
             </button>
@@ -64,7 +65,7 @@
   .mount[aria-pressed='true'] { background: var(--lit); transform: translateY(-5px); box-shadow: 0 5px 0 rgb(0 0 0 / 0.28); }
   .window { display: block; height: 70px; border-radius: 2px; overflow: hidden; background: #5c5c5c; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3); }
   canvas { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .name { height: 24px; line-height: 24px; font-size: 14px; font-weight: 550; white-space: nowrap; }
+  .name { height: 24px; line-height: 24px; font-size: 14px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .gossamer { font: 400 21px/24px Parisienne, cursive; }
   .moonlit { font: 400 17px/24px 'Poiret One', sans-serif; }
   .opal { font: 400 21px/24px Megrim, sans-serif; }

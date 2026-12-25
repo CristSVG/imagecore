@@ -125,12 +125,12 @@ Each release is live and usable.
 - Crop, rotate, straighten and mirror
 - Intensity fades the look only: text and frames stay solid
 
-### Release 3: deep customization
+### Release 3: deep customization (done)
 
 - Reorder, duplicate and add effects; blend modes; masks
 - Curves, color wheels, HSL, LUT import
 - Save custom cores, export/import as files, share by link (settings only, never the photo)
-- Blend two cores
+- Blend two cores; text and frames come from the first and stay solid
 
 ### Release 4: finish
 

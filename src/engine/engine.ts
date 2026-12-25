@@ -1,22 +1,44 @@
 import { effects } from '../effects';
 import { findFrame, frameLayout } from './frame';
 import { COMPOSITE, COPY, effectShader, GAUSS, HALVE, passShader, VERTEX } from './glsl';
+import { blendModes } from './blend';
+import { maskUniforms, type Mask } from './masks';
 import { planTiles, withMargin, type Rect } from './tiles';
 import type { AuxTools, EffectDef, Layer, Tex, Uniforms, UniformValue } from './types';
 
 type Program = { program: WebGLProgram; locations: Map<string, WebGLUniformLocation | null> };
 /** `split` shows the original left of that point, 0..1 across the finished picture; 1 shows only it. */
-export type View = { intensity: number; split: number };
+export type View = {
+  intensity: number;
+  split: number;
+  /** A second look, mixed over the first. */
+  mix?: MixIn | null;
+  /** Shows where this mask applies. */
+  mask?: Mask | null;
+};
+export type MixIn = { layers: Layer[]; amount: number };
 /** Draws the part of the full-size photo that `rect` covers onto a canvas of that size. */
 export type DrawPhoto = (context: CanvasRenderingContext2D, rect: Rect) => void;
-type Parts = { orig: Tex; base: Tex; look: Tex };
+type Parts = { orig: Tex; base: Tex; look: Tex; mixed: Tex };
 /** Where a texture sits in the whole image, whose size is `full`. */
-type Region = { rect: Rect; full: { w: number; h: number } };
+type Region = {
+  rect: Rect;
+  full: { w: number; h: number };
+  /** The untouched photo over the same area, for masks. */
+  photo: Tex;
+};
+/** A finished side picture, kept until its layers change. */
+type Side = { key: string; tex: Tex };
 
 const WHOLE = [0, 0, 1, 1] as const;
 const POOL_LIMIT = 12;
 
 const isTex = (v: UniformValue): v is Tex => typeof v === 'object' && 'tex' in v;
+/** Red points up; green and blue sit a third of a turn to either side. */
+const wheelToRgb = (value: string) => {
+  const [x, y] = value.split(',').map(Number);
+  return [-y, 0.866 * x + 0.5 * y, -0.866 * x + 0.5 * y];
+};
 const hexToRgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
 export class Engine {
@@ -28,7 +50,8 @@ export class Engine {
   private source: Tex | null = null;
   private result: Tex | null = null;
   /** The original with its text on, which a lowered intensity fades toward. */
-  private base: { key: string; tex: Tex } | null = null;
+  private base: Side | null = null;
+  private mixed: Side | null = null;
   private keys: string[] = [];
   /** The picture as it enters the layer being edited, so a drag skips the layers before it. */
   private checkpoint: { count: number; tex: Tex } | null = null;
@@ -60,7 +83,7 @@ export class Engine {
     if (!this.result || same < keys.length || keys.length !== this.keys.length) {
       if (this.checkpoint && this.checkpoint.count > same) this.dropCheckpoint();
       const { w, h } = this.source;
-      const region = { rect: { x: 0, y: 0, w, h }, full: { w, h } };
+      const region = { rect: { x: 0, y: 0, w, h }, full: { w, h }, photo: this.source };
       let current = this.checkpoint?.tex ?? this.source;
       for (let i = this.checkpoint?.count ?? 0; i < active.length; i++) {
         if (i === same && i > 0 && this.checkpoint?.tex !== current) {
@@ -85,10 +108,12 @@ export class Engine {
       this.canvas.width = out.w;
       this.canvas.height = out.h;
     }
-    const region = { rect: { x: 0, y: 0, w, h }, full: { w, h } };
-    const base = view.intensity < 1 ? this.updateBase(active, region) : this.source;
+    const region = { rect: { x: 0, y: 0, w, h }, full: { w, h }, photo: this.source };
+    this.base = view.intensity < 1 ? this.updateSide(this.base, active.filter(isOverlay), region) : this.base;
+    this.mixed = view.mix?.amount ? this.updateSide(this.mixed, visible(view.mix.layers), region) : this.mixed;
+    const parts = { orig: this.source, base: this.base?.tex ?? this.source, look: this.result, mixed: this.mixed?.tex ?? this.source };
     this.composite(
-      { orig: this.source, base, look: this.result }, view, frame, region,
+      parts, view, frame, region,
       { x: -out.x, y: -out.y, w: out.w, h: out.h }, [0, 1], null,
     );
   }
@@ -96,7 +121,7 @@ export class Engine {
   /** Renders at full size, tile by tile. `w` and `h` are the photo's, without a frame. */
   async export(
     drawPhoto: DrawPhoto, w: number, h: number, layers: Layer[], intensity: number,
-    options: { tile?: number; onProgress?: (done: number) => void } = {},
+    options: { mix?: MixIn | null; tile?: number; onProgress?: (done: number) => void } = {},
   ): Promise<HTMLCanvasElement> {
     if (!this.source) throw new Error('No picture is open');
     const active = visible(layers);
@@ -108,14 +133,17 @@ export class Engine {
     const ctx = out.getContext('2d');
     if (!ctx) throw new Error('Canvas too large');
 
-    const auxes: Tex[][] = [];
+    const mix = options.mix?.amount ? options.mix : null;
+    const side = visible(mix?.layers ?? []);
+    const auxes: Tex[][] = [], sideAuxes: Tex[][] = [];
     try {
       const { w: pw, h: ph } = this.source;
-      const whole = { rect: { x: 0, y: 0, w: pw, h: ph }, full: { w: pw, h: ph } };
+      const whole = { rect: { x: 0, y: 0, w: pw, h: ph }, full: { w: pw, h: ph }, photo: this.source };
       this.release(this.runStack(active, this.source, whole, (aux) => auxes.push(aux)));
+      this.release(this.runStack(side, this.source, whole, (aux) => sideAuxes.push(aux)));
 
-      const reach = active.reduce((sum, l) => sum + (effects[l.effect].reach?.(l.params) ?? 0), 0);
-      const margin = Math.ceil(reach * Math.max(w, h)) + 2 * active.length;
+      const margin = Math.max(...[active, side].map((stack) =>
+        Math.ceil(stack.reduce((sum, l) => sum + (effects[l.effect].reach?.(l.params) ?? 0), 0) * Math.max(w, h)) + 2 * stack.length));
       const size = Math.max(256, Math.min(options.tile ?? 2048, this.maxTexture - 2 * margin));
       const tiles = planTiles(layout.w, layout.h, size);
       const scratch = document.createElement('canvas');
@@ -128,38 +156,42 @@ export class Engine {
         scratch.height = rect.h;
         drawPhoto(sctx, rect);
         const orig = this.uploadTexture(scratch);
-        const region = { rect, full: { w, h } };
-        const run = (use: (l: Layer) => boolean) => active.reduce((tex, layer, i) => {
+        const region = { rect, full: { w, h }, photo: orig };
+        const run = (stack: Layer[], helpers: Tex[][], use = (_: Layer) => true) => stack.reduce((tex, layer, i) => {
           if (!use(layer)) return tex;
-          const next = this.runLayer(effects[layer.effect], layer, tex, auxes[i], region);
+          const next = this.runLayer(effects[layer.effect], layer, tex, helpers[i], region);
           if (tex !== orig) this.release(tex);
           return next;
         }, orig);
-        const look = run(() => true);
-        const base = intensity < 1 ? run(isOverlay) : orig;
+        const look = run(active, auxes);
+        const base = intensity < 1 ? run(active, auxes, isOverlay) : orig;
+        const mixed = run(side, sideAuxes);
         const across = [tile.x / layout.w, tile.w / layout.w];
-        ctx.putImageData(this.read({ orig, base, look }, intensity, frame, region, view, across), tile.x, tile.y);
-        if (look !== orig) this.release(look);
-        if (base !== orig) this.release(base);
+        ctx.putImageData(this.read({ orig, base, look, mixed }, { intensity, split: 0, mix }, frame, region, view, across), tile.x, tile.y);
+        for (const tex of [look, base, mixed]) if (tex !== orig) this.release(tex);
         this.destroy(orig);
         options.onProgress?.((n + 1) / tiles.length);
         await new Promise((r) => setTimeout(r));
       }
       return out;
     } finally {
-      auxes.forEach((a) => this.release(...a));
+      [...auxes, ...sideAuxes].forEach((a) => this.release(...a));
     }
   }
 
   /** Renders another small picture, without its frame, leaving the open one alone. */
-  thumbnail(image: HTMLCanvasElement, layers: Layer[]): ImageData {
+  thumbnail(image: HTMLCanvasElement, layers: Layer[], view: View = { intensity: 1, split: 0 }): ImageData {
     const source = this.uploadTexture(image);
     const rect = { x: 0, y: 0, w: image.width, h: image.height };
-    const region = { rect, full: { w: rect.w, h: rect.h } };
-    const look = this.runStack(visible(layers), source, region, (aux) => this.release(...aux));
-    const pixels = this.read({ orig: source, base: source, look }, 1, undefined, region, rect, [0, 1]);
-    this.release(look);
-    if (look !== source) this.destroy(source);
+    const region = { rect, full: { w: rect.w, h: rect.h }, photo: source };
+    const active = visible(layers);
+    const run = (stack: Layer[]) => this.runStack(stack, source, region, (aux) => this.release(...aux));
+    const look = run(active);
+    const base = view.intensity < 1 ? run(active.filter(isOverlay)) : source;
+    const mixed = view.mix?.amount ? run(visible(view.mix.layers)) : source;
+    const pixels = this.read({ orig: source, base, look, mixed }, view, undefined, region, rect, [0, 1]);
+    for (const tex of [look, base, mixed]) if (tex !== source) this.release(tex);
+    this.destroy(source);
     return pixels;
   }
 
@@ -173,22 +205,20 @@ export class Engine {
     this.result = null;
     this.keys = [];
     this.dropCheckpoint();
-    this.dropBase();
+    this.dropSide(this.base);
+    this.dropSide(this.mixed);
+    this.base = this.mixed = null;
   }
 
-  private dropBase() {
-    if (this.base && this.base.tex !== this.source) this.release(this.base.tex);
-    this.base = null;
+  private dropSide(side: Side | null) {
+    if (side && side.tex !== this.source) this.release(side.tex);
   }
 
-  private updateBase(active: Layer[], region: Region): Tex {
-    const overlays = active.filter(isOverlay);
-    const key = JSON.stringify(overlays);
-    if (this.base?.key !== key) {
-      this.dropBase();
-      this.base = { key, tex: this.runStack(overlays, this.source!, region, (aux) => this.release(...aux)) };
-    }
-    return this.base!.tex;
+  private updateSide(side: Side | null, layers: Layer[], region: Region): Side {
+    const key = JSON.stringify(layers);
+    if (side?.key === key) return side;
+    this.dropSide(side);
+    return { key, tex: this.runStack(layers, this.source!, region, (aux) => this.release(...aux)) };
   }
 
   /** Runs layers in order. Each layer's helper textures go to `onAux` once it has been drawn. */
@@ -221,6 +251,9 @@ export class Engine {
       uRes: [region.full.w, region.full.h],
       uOrigin: [region.rect.x, region.rect.y],
       uOpacity: layer.opacity,
+      uBlend: Math.max(0, blendModes.indexOf(layer.blend)),
+      uPhoto: region.photo,
+      ...maskUniforms(layer.mask),
     };
     aux.forEach((t, i) => (uniforms[`uAux${i}`] = t));
     Object.assign(uniforms, settings(layer));
@@ -231,15 +264,18 @@ export class Engine {
 
   /** Draws `view`, a rectangle in photo pixels that may reach out over the frame. */
   private composite(
-    parts: Parts, { intensity, split }: View, frame: Layer | undefined, { rect, full }: Region,
+    parts: Parts, { intensity, split, mix, mask }: View, frame: Layer | undefined, { rect, full }: Omit<Region, 'photo'>,
     view: Rect, across: number[], into: Tex | null,
   ) {
     this.draw(passShader(COMPOSITE), {
       ...(frame ? settings(frame) : {}),
+      ...maskUniforms(mask),
       uFramed: frame ? 1 : 0,
       uTex: parts.look,
       uBase: parts.base,
       uOrig: parts.orig,
+      uMixed: parts.mixed,
+      uMix: mix?.amount ?? 0,
       uTile: tileUniform({ rect, full }),
       uView: [view.x / full.w, view.y / full.h, view.w / full.w, view.h / full.h],
       uOutX: across,
@@ -249,13 +285,13 @@ export class Engine {
     }, into, view.w, view.h);
   }
 
-  private read(parts: Parts, intensity: number, frame: Layer | undefined, region: Region, view: Rect, across: number[]): ImageData {
+  private read(parts: Parts, view: View, frame: Layer | undefined, region: Region, area: Rect, across: number[]): ImageData {
     const { gl } = this;
-    const target = this.createTexture(view.w, view.h, gl.RGBA8);
-    this.composite(parts, { intensity, split: 0 }, frame, region, view, across, target);
-    const image = new ImageData(view.w, view.h);
+    const target = this.createTexture(area.w, area.h, gl.RGBA8);
+    this.composite(parts, view, frame, region, area, across, target);
+    const image = new ImageData(area.w, area.h);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
-    gl.readPixels(0, 0, view.w, view.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(image.data.buffer));
+    gl.readPixels(0, 0, area.w, area.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(image.data.buffer));
     this.destroy(target);
     return image;
   }
@@ -292,6 +328,14 @@ export class Engine {
     };
     return {
       w: input.w, h: input.h, float: this.float, pass, blur, shrink,
+      data: (values, w, h) => {
+        const { gl } = this;
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.FLOAT, values);
+        this.setSampling(gl.LINEAR);
+        return { tex, fbo: null, w, h };
+      },
       upload: (canvas) => this.uploadTexture(canvas, true),
       release: (...t) => this.release(...t),
     };
@@ -407,13 +451,16 @@ export class Engine {
 const visible = (layers: Layer[]) => layers.filter((l) => l.on && l.opacity > 0 && !effects[l.effect].frame);
 const isOverlay = (layer: Layer) => !!effects[layer.effect].overlay;
 
-const settings = (layer: Layer): Uniforms => Object.fromEntries(
-  effects[layer.effect].params
-    .filter((p) => p.type !== 'text')
-    .map((p) => {
-      const v = layer.params[p.key];
-      return [`u_${p.key}`, p.type === 'color' ? hexToRgb(String(v)) : Number(v)];
-    }),
-);
+const settings = (layer: Layer): Uniforms => {
+  const uniforms: Uniforms = {};
+  for (const p of effects[layer.effect].params) {
+    const v = layer.params[p.key], name = `u_${p.key}`;
+    if (p.type === 'text' || p.type === 'curve' || p.type === 'lut') continue;
+    if (p.type === 'color') uniforms[name] = hexToRgb(String(v));
+    else if (p.type === 'wheel') uniforms[name] = wheelToRgb(String(v));
+    else uniforms[name] = Number(v);
+  }
+  return uniforms;
+};
 
-const tileUniform = ({ rect, full }: Region) => [rect.x / full.w, rect.y / full.h, rect.w / full.w, rect.h / full.h];
+const tileUniform = ({ rect, full }: Omit<Region, 'photo'>) => [rect.x / full.w, rect.y / full.h, rect.w / full.w, rect.h / full.h];

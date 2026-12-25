@@ -2,28 +2,33 @@
   import CoreStrip from './CoreStrip.svelte';
   import CropView from './CropView.svelte';
   import { Editor } from './editor.svelte';
+  import { onMount } from 'svelte';
   import ExportDialog from './ExportDialog.svelte';
   import Panel from './Panel.svelte';
+  import SaveDialog from './SaveDialog.svelte';
   import Viewer from './Viewer.svelte';
 
   const editor = new Editor();
   let picker: HTMLInputElement;
   let exporting = $state(false);
+  let saving = $state(false);
   let dragging = $state(false);
 
   $effect(() => {
     // Reading these makes the picture redraw when any of them change.
-    JSON.stringify([editor.photo?.name, editor.doc, editor.comparing, editor.splitOn, editor.split]);
+    JSON.stringify([editor.photo?.name, editor.doc, editor.comparing, editor.splitOn, editor.split, editor.maskKey]);
     editor.requestRender();
   });
 
-  const openFile = (file: File | null | undefined) => file && editor.open(file, file.name);
+  onMount(() => void editor.load());
+
+  const openFile = (file: File | null | undefined) => file && editor.openFile(file);
 
   const isTyping = (e: KeyboardEvent) =>
     e.target instanceof HTMLInputElement && ['text', 'number'].includes(e.target.type);
 
   function onkeydown(e: KeyboardEvent) {
-    if (exporting || editor.cropping || isTyping(e)) return;
+    if (exporting || saving || editor.cropping || isTyping(e)) return;
     const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && key === 'z') {
       e.preventDefault();
@@ -45,6 +50,7 @@
 
 <svelte:window
   {onkeydown}
+  onhashchange={() => editor.openLink()}
   onkeyup={(e) => e.key.toLowerCase() === 'c' && (editor.comparing = false)}
   onblur={() => (editor.comparing = false)}
   {onpaste}
@@ -69,7 +75,7 @@
       <button class="button primary" onclick={() => (exporting = true)} disabled={editor.cropping}>Export</button>
     {/if}
     <input
-      bind:this={picker} class="visually-hidden" type="file" accept="image/*,.heic,.heif" tabindex="-1" aria-label="Open a photo"
+      bind:this={picker} class="visually-hidden" type="file" accept="image/*,.heic,.heif,.cube,.json" tabindex="-1" aria-label="Open a photo"
       onchange={(e) => { openFile(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }}
     />
   </header>
@@ -79,11 +85,12 @@
     <CropView {editor} photo={editor.photo} />
   {:else if editor.photo}
     <CoreStrip {editor} />
-    <Panel {editor} />
+    <Panel {editor} onsave={() => (saving = true)} />
   {/if}
 </div>
 
 {#if exporting}<ExportDialog {editor} onclose={() => (exporting = false)} />{/if}
+{#if saving}<SaveDialog {editor} onclose={() => (saving = false)} />{/if}
 
 <style>
   .app {

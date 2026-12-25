@@ -1,3 +1,6 @@
+import { BLEND_GLSL } from './blend';
+import { MASK_GLSL } from './masks';
+
 /** Shared by every fragment shader. `uv` is always image-wide, 0..1, top-left origin,
  *  even while a tile is being rendered: read the picture through src(), never uTex. */
 const PRELUDE = `#version 300 es
@@ -63,6 +66,9 @@ float fbm(vec2 p, float seed) {
 
 /** The body defines: vec3 effect(vec2 uv, vec3 c). Colour is linear light. */
 export const effectShader = (body: string) => `${PRELUDE}
+${MASK_GLSL}
+${BLEND_GLSL}
+uniform sampler2D uPhoto;
 uniform float uOpacity;
 uniform vec2 uOrigin;
 ${body}
@@ -70,7 +76,8 @@ void main() {
   // From whole pixel numbers, so a pixel gets the same position whichever tile it is drawn in.
   vec2 uv = (uOrigin + gl_FragCoord.xy) / uRes;
   vec3 c = src(uv);
-  outColor = vec4(max(mix(c, effect(uv, c), uOpacity), 0.0), 1.0);
+  float m = uMask > 0.5 ? maskAt(uv, texture(uPhoto, (uv - uTile.xy) / uTile.zw).rgb) : 1.0;
+  outColor = vec4(max(mix(c, blended(c, effect(uv, c)), uOpacity * m), 0.0), 1.0);
 }`;
 
 /** The body defines: vec4 frag(vec2 uv). Used for helper textures and the final composite. */
@@ -108,8 +115,9 @@ vec4 frag(vec2 uv) {
   return sum / total;
 }`;
 
-export const COMPOSITE = `uniform sampler2D uOrig, uBase;
-uniform float uIntensity, uSplit, uFramed; uniform vec4 uView; uniform vec2 uOutX;
+export const COMPOSITE = `${MASK_GLSL}
+uniform sampler2D uOrig, uBase, uMixed;
+uniform float uIntensity, uMix, uSplit, uFramed; uniform vec4 uView; uniform vec2 uOutX;
 uniform float u_corners, u_roughness, u_texture; uniform vec3 u_color;
 vec4 frag(vec2 v) {
   vec2 uv = uView.xy + v * uView.zw;
@@ -117,9 +125,11 @@ vec4 frag(vec2 v) {
   // The look fades toward uBase, which already carries the text, so text never turns see-through.
   vec3 a = toS(clamp(texture(uBase, t).rgb, 0.0, 1.0));
   vec3 b = toS(clamp(texture(uTex, t).rgb, 0.0, 1.0));
+  if (uMix > 0.0) b = mix(b, toS(clamp(texture(uMixed, t).rgb, 0.0, 1.0)), uMix);
   bool original = uOutX.x + v.x * uOutX.y < uSplit;
   vec3 c = original ? toS(clamp(texture(uOrig, t).rgb, 0.0, 1.0)) : mix(a, b, uIntensity);
   vec3 n = hash3(ivec2(floor(uv * uRes)), 91.0) - 0.5;
+  if (uMask > 0.5) c = mix(vec3(luma(c)) * 0.75, vec3(1.0, 0.25, 0.35) * (0.35 + 0.65 * luma(c)), maskAt(uv, texture(uOrig, t).rgb) * 0.75);
   if (!original) c += n / 255.0 * step(0.001, uIntensity);
   if (uFramed > 0.5) {
     float s = min(uRes.x, uRes.y), r = u_corners * 0.2 * s;

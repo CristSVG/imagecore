@@ -39,6 +39,18 @@
     limitPan(dx - (dx - pan.x) * k, dy - (dy - pan.y) * k);
   }
 
+  const layout = $derived(editor.size);
+  /** While a mask is shown, one finger or the mouse places it; two fingers still zoom. */
+  const places = $derived(!!editor.shownMask && editor.shownMask.type !== 'light');
+  let placing = false;
+  function place(e: PointerEvent) {
+    const r = canvas.getBoundingClientRect();
+    editor.placeMask(
+      (((e.clientX - r.left) / r.width) * layout.w - layout.x) / editor.photoSize.w,
+      (((e.clientY - r.top) / r.height) * layout.h - layout.y) / editor.photoSize.h,
+    );
+  }
+
   let area: HTMLElement;
   const pointers = new Map<number, { x: number; y: number }>();
   const local = (e: PointerEvent | WheelEvent) => {
@@ -50,6 +62,8 @@
     if (!editor.photo || (e.target as Element).closest('button, [role=slider]')) return;
     area.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, local(e));
+    placing = places && pointers.size === 1 && e.button === 0;
+    if (placing) place(e);
   }
   function onpointermove(e: PointerEvent) {
     const before = pointers.get(e.pointerId);
@@ -60,10 +74,14 @@
       const from = Math.hypot(before.x - other.x, before.y - other.y);
       const to = Math.hypot(now.x - other.x, now.y - other.y);
       zoomAt(zoom * (to / Math.max(from, 1)), (now.x + other.x) / 2, (now.y + other.y) / 2);
-    } else limitPan(pan.x + now.x - before.x, pan.y + now.y - before.y);
+    } else if (placing) place(e);
+    else limitPan(pan.x + now.x - before.x, pan.y + now.y - before.y);
     pointers.set(e.pointerId, now);
   }
-  const endPointer = (e: PointerEvent) => pointers.delete(e.pointerId);
+  function endPointer(e: PointerEvent) {
+    pointers.delete(e.pointerId);
+    if (placing && !pointers.size) { placing = false; editor.commit(); }
+  }
 
   /** Svelte's wheel handlers are passive; zooming must stop the page from scrolling. */
   function wheel(node: HTMLElement) {
@@ -95,11 +113,14 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <main
   bind:this={area} bind:clientWidth={boxW} bind:clientHeight={boxH} {@attach wheel}
-  inert={editor.cropping} class={{ dragging, zoomed: zoom > 1 }}
+  inert={editor.cropping} class={{ dragging, zoomed: zoom > 1, places }}
   {onpointerdown} {onpointermove} onpointerup={endPointer} onpointercancel={endPointer}
 >
   <div class="stage" hidden={!editor.photo} style="width:{w}px; height:{h}px; transform:translate(calc(-50% + {pan.x}px), calc(-50% + {pan.y - strip / 2}px))">
     <canvas bind:this={canvas}>{editor.comparing ? 'Original photo' : 'Edited photo'}</canvas>
+    {#if editor.shownMask && 'x' in editor.shownMask.params && !editor.comparing}
+      <span class="spot" style="left:{((layout.x + Number(editor.shownMask.params.x) * editor.photoSize.w) / layout.w) * 100}%; top:{((layout.y + Number(editor.shownMask.params.y) * editor.photoSize.h) / layout.h) * 100}%"></span>
+    {/if}
     {#if editor.splitOn && !editor.comparing}
       <div
         class="divider" role="slider" tabindex="0" aria-label="Split position, original on the left"
@@ -154,6 +175,8 @@
   main.dragging { box-shadow: inset 0 0 0 4px var(--lit); }
   main.zoomed { cursor: grab; }
   main.zoomed:active { cursor: grabbing; }
+  main.places, main.places:active { cursor: crosshair; }
+  .spot { position: absolute; width: 22px; height: 22px; margin: -11px; border: 2px solid var(--lit); border-radius: 50%; box-shadow: 0 0 0 1px var(--ink), inset 0 0 0 1px var(--ink); pointer-events: none; }
   .stage { position: absolute; left: 50%; top: 50%; }
   .stage[hidden] { display: none; }
   canvas { display: block; width: 100%; height: 100%; }

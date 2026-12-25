@@ -67,12 +67,6 @@
 </dialog>
 
 <style>
-  dialog { width: min(400px, calc(100vw - 32px)); padding: 20px; border: 0; border-radius: 6px; background: var(--panel); color: var(--ink); }
-  dialog::backdrop { background: rgb(40 40 40 / 0.6); }
-  h2 { font-size: 20px; font-weight: 650; letter-spacing: -0.015em; margin-bottom: 12px; }
-  .line { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
-  .field { width: 200px; }
-  p { margin-top: 12px; color: var(--ink-soft); }
-  .error { padding: 10px 12px; border-radius: var(--radius); background: var(--lit); color: var(--ink); font-weight: 550; }
-  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  .line { min-height: 44px; }
+  .line .field { width: 200px; }
 </style>
