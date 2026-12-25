@@ -52,6 +52,7 @@
     radial: 'Drag on the photo to place it.',
     light: 'Red shows where the effect applies.',
     color: 'Tap the photo to pick a color.',
+    brush: 'Paint on the photo. Two fingers still zoom.',
   };
 
   async function onkeydown(e: KeyboardEvent) {

@@ -118,7 +118,7 @@ vec4 frag(vec2 uv) {
 export const COMPOSITE = `${MASK_GLSL}
 uniform sampler2D uOrig, uBase, uMixed;
 uniform float uIntensity, uMix, uSplit, uFramed; uniform vec4 uView; uniform vec2 uOutX;
-uniform float u_corners, u_roughness, u_texture; uniform vec3 u_color;
+uniform float u_corners, u_roughness, u_texture, u_style, u_width; uniform vec3 u_color;
 vec4 frag(vec2 v) {
   vec2 uv = uView.xy + v * uView.zw;
   vec2 t = (uv - uTile.xy) / uTile.zw;
@@ -134,12 +134,36 @@ vec4 frag(vec2 v) {
   if (uFramed > 0.5) {
     float s = min(uRes.x, uRes.y), r = u_corners * 0.2 * s;
     vec2 p = uv * uRes, q = abs(p - uRes * 0.5) - uRes * 0.5 + r;
+    if (u_style > 3.5) { // Scalloped: a whole number of small waves per side, so they meet evenly at the corners.
+      q += (1.0 - abs(sin(p / uRes * floor(uRes / (0.035 * s) + 0.5) * 3.14159265)).yx) * 0.014 * s;
+    }
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
     vec2 w = p / s;
     d += (noise3(w * 60.0, 3.0).x * 0.7 + noise3(w * 240.0, 4.0).x * 0.3) * u_roughness * 0.02 * s;
     vec3 paper = u_color + (noise3(w * 300.0, 5.0).x - 0.5) * 0.07 * u_texture + (fbm(w * 5.0, 6.0) - 0.47) * 0.1 * u_texture;
     paper *= 1.0 - 0.22 * exp(-max(d, 0.0) / (0.004 * s));
+    float border = u_width * s;
+    if (u_style > 0.5 && u_style < 1.5) { // Film strip: holes along both long sides.
+      bool wide = uRes.x >= uRes.y;
+      vec2 a = wide ? p : p.yx, full = wide ? uRes : uRes.yx;
+      float len = full.x + 2.0 * border, pitch = len / max(2.0, floor(len / (border * 0.62) + 0.5));
+      vec2 h = vec2(mod(a.x + border, pitch) - pitch * 0.5, (a.y < full.y * 0.5 ? -a.y : a.y - full.y) - border * 0.52);
+      vec2 k = abs(h) - vec2(0.17, 0.24) * border + 0.07 * border;
+      float hole = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - 0.07 * border;
+      paper = mix(vec3(0.97, 0.96, 0.93), paper, smoothstep(-0.75, 0.75, hole));
+    } else if (u_style > 1.5 && u_style < 2.5) {
+      float at = abs(d - border * 0.28) - max(0.5, 0.0016 * s);
+      paper = mix(paper * 0.35, paper, smoothstep(-0.5, 0.75, at));
+    }
     c = mix(c, paper, smoothstep(-0.75, 0.75, d));
+    if (u_style > 2.5 && u_style < 3.5) { // Photo corners: a paper pocket over each corner.
+      vec2 e = min(p, uRes - p);
+      float pocket = max((e.x + e.y - 0.13 * s) * 0.7071, -min(e.x, e.y) - 0.012 * s);
+      vec3 card = vec3(0.09, 0.08, 0.075) * (1.0 + (noise3(w * 200.0, 7.0).x - 0.5) * 0.4);
+      card += 0.12 * smoothstep(0.004 * s, 0.0, abs(pocket + 0.004 * s));
+      c *= 1.0 - 0.35 * exp(-max(pocket, 0.0) / (0.006 * s));
+      c = mix(card, c, smoothstep(-0.75, 0.75, pocket));
+    }
   }
   return vec4(c, 1.0);
 }`;

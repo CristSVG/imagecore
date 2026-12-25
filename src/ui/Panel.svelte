@@ -11,6 +11,7 @@
   const name = $derived(core || editor.isSaved || empty ? editor.nameOf(editor.doc.look) : 'From scratch');
   const mix = $derived(editor.doc.mix);
   const others = $derived([...editor.saved.map((s) => ({ id: s.id, name: s.look.name })), ...cores].filter((c) => c.id !== editor.doc.look));
+  const frame = $derived(editor.doc.layers.find((l) => l.effect === 'frame' && l.on));
   const commit = () => editor.commit();
   const textIndex = $derived(editor.doc.layers.findIndex((l) => l.effect === 'stamp'));
   const textLayer = $derived(editor.doc.layers[textIndex]);
@@ -53,6 +54,16 @@
         class="field" type="text" aria-label="Text on the photo" maxlength="32" disabled={!textLayer.on} value={textLayer.params.text}
         oninput={(e) => editor.setParam(textIndex, 'text', e.currentTarget.value)} onchange={commit}
       />
+    </div>
+  {/if}
+
+  {#if !empty}
+    <div class="line">
+      <label for="{id}-frame">Frame</label>
+      <select id="{id}-frame" class="field" value={frame ? Number(frame.params.style) : -1} onchange={(e) => editor.chooseFrame(e.currentTarget.selectedIndex - 1)}>
+        <option value={-1}>None</option>
+        {#each editor.frameNames as style, i (style)}<option value={i}>{style}</option>{/each}
+      </select>
     </div>
   {/if}
 

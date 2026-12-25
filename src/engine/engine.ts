@@ -2,8 +2,9 @@ import { effects } from '../effects';
 import { findFrame, frameLayout } from './frame';
 import { COMPOSITE, COPY, effectShader, GAUSS, HALVE, passShader, VERTEX } from './glsl';
 import { blendModes } from './blend';
+import { drawStrokes } from './brush';
 import { maskUniforms, type Mask } from './masks';
-import { planTiles, withMargin, type Rect } from './tiles';
+import { fitWithin, planTiles, withMargin, type Rect } from './tiles';
 import type { AuxTools, EffectDef, Layer, Tex, Uniforms, UniformValue } from './types';
 
 type Program = { program: WebGLProgram; locations: Map<string, WebGLUniformLocation | null> };
@@ -32,6 +33,9 @@ type Side = { key: string; tex: Tex };
 
 const WHOLE = [0, 0, 1, 1] as const;
 const POOL_LIMIT = 12;
+const BRUSH_LIMIT = 8;
+/** Brush masks are drawn at this size at most, for preview and export alike, so the two match. */
+const BRUSH_SIDE = 1600;
 
 const isTex = (v: UniformValue): v is Tex => typeof v === 'object' && 'tex' in v;
 /** Red points up; green and blue sit a third of a turn to either side. */
@@ -53,6 +57,8 @@ export class Engine {
   private base: Side | null = null;
   private mixed: Side | null = null;
   private keys: string[] = [];
+  /** Painted masks as textures, the most recently used last. */
+  private brushes = new Map<string, Tex>();
   /** The picture as it enters the layer being edited, so a drag skips the layers before it. */
   private checkpoint: { count: number; tex: Tex } | null = null;
 
@@ -70,6 +76,8 @@ export class Engine {
     if (this.source) this.destroy(this.source);
     this.pool.forEach((t) => this.destroy(t));
     this.pool = [];
+    this.brushes.forEach((t) => this.destroy(t));
+    this.brushes.clear();
     this.source = this.uploadTexture(image);
   }
 
@@ -195,6 +203,60 @@ export class Engine {
     return pixels;
   }
 
+  /** What the layers do to every color, as a table with red changing fastest. Values are sRGB, 0..1.
+   *  Only meaningful for layers that are `colorOnly` and have no mask. */
+  colorTable(layers: Layer[], size: number): Float32Array {
+    const { gl } = this;
+    const w = size * size, h = size, step = (i: number) => i / (size - 1);
+    const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    const out = new Float32Array(size ** 3 * 3), input = new Float32Array(w * h * 4);
+    const each = (visit: (at: number, to: number, rgb: number[]) => void) => {
+      for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
+        visit((g * w + b * size + r) * 4, (b * size * size + g * size + r) * 3, [step(r), step(g), step(b)]);
+      }
+    };
+    each((at, to, rgb) => { input.set([...rgb.map(linear), 1], at); out.set(rgb, to); });
+    const active = visible(layers);
+    if (!active.length) return out;
+    const source = this.dataTexture(input, w, h);
+    const region = { rect: { x: 0, y: 0, w, h }, full: { w, h }, photo: source };
+    const result = this.runStack(active, source, region, (aux) => this.release(...aux));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, result.fbo);
+    if (this.float) {
+      const pixels = new Float32Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, pixels);
+      const encode = (v: number) => (v <= 0.0031308 ? Math.max(0, v) * 12.92 : 1.055 * Math.min(1, v) ** (1 / 2.4) - 0.055);
+      each((at, to) => out.set([...pixels.subarray(at, at + 3)].map(encode), to));
+    } else {
+      const pixels = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      each((at, to) => out.set([...pixels.subarray(at, at + 3)].map((v) => v / 255), to));
+    }
+    this.release(result);
+    this.destroy(source);
+    return out;
+  }
+
+  /** Frees the graphics memory at once. The engine cannot be used afterwards. */
+  dispose() {
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+
+  private brushTexture(mask: Mask | null | undefined, full: { w: number; h: number }): Uniforms {
+    if (mask?.type !== 'brush') return {};
+    const { w, h } = fitWithin(full.w, full.h, BRUSH_SIDE);
+    const key = `${w}x${h}:${mask.params.strokes}`;
+    const tex = this.brushes.get(key) ?? this.uploadTexture(drawStrokes(String(mask.params.strokes), w, h));
+    this.brushes.delete(key);
+    this.brushes.set(key, tex);
+    if (this.brushes.size > BRUSH_LIMIT) {
+      const [oldest, old] = this.brushes.entries().next().value!;
+      this.brushes.delete(oldest);
+      this.destroy(old);
+    }
+    return { uMaskTex: tex };
+  }
+
   /** Call when something outside the layers changed, such as a font finishing loading. */
   invalidate() {
     this.clearCache();
@@ -254,6 +316,7 @@ export class Engine {
       uBlend: Math.max(0, blendModes.indexOf(layer.blend)),
       uPhoto: region.photo,
       ...maskUniforms(layer.mask),
+      ...this.brushTexture(layer.mask, region.full),
     };
     aux.forEach((t, i) => (uniforms[`uAux${i}`] = t));
     Object.assign(uniforms, settings(layer));
@@ -270,6 +333,7 @@ export class Engine {
     this.draw(passShader(COMPOSITE), {
       ...(frame ? settings(frame) : {}),
       ...maskUniforms(mask),
+      ...this.brushTexture(mask, full),
       uFramed: frame ? 1 : 0,
       uTex: parts.look,
       uBase: parts.base,
@@ -328,14 +392,7 @@ export class Engine {
     };
     return {
       w: input.w, h: input.h, float: this.float, pass, blur, shrink,
-      data: (values, w, h) => {
-        const { gl } = this;
-        const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.FLOAT, values);
-        this.setSampling(gl.LINEAR);
-        return { tex, fbo: null, w, h };
-      },
+      data: (values, w, h) => this.dataTexture(values, w, h),
       upload: (canvas) => this.uploadTexture(canvas, true),
       release: (...t) => this.release(...t),
     };
@@ -429,6 +486,15 @@ export class Engine {
     return { tex, fbo, w, h };
   }
 
+  private dataTexture(values: Float32Array, w: number, h: number): Tex {
+    const { gl } = this;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.FLOAT, values);
+    this.setSampling(gl.LINEAR);
+    return { tex, fbo: null, w, h };
+  }
+
   private uploadTexture(image: HTMLCanvasElement, mipmaps = false): Tex {
     const { gl } = this;
     const tex = gl.createTexture();
@@ -448,17 +514,16 @@ export class Engine {
   }
 }
 
-const visible = (layers: Layer[]) => layers.filter((l) => l.on && l.opacity > 0 && !effects[l.effect].frame);
+const visible = (layers: Layer[]) => layers.filter((l) => l.on && l.opacity > 0 && !effects[l.effect].frame && (effects[l.effect].ready?.(l.params) ?? true));
 const isOverlay = (layer: Layer) => !!effects[layer.effect].overlay;
 
 const settings = (layer: Layer): Uniforms => {
   const uniforms: Uniforms = {};
   for (const p of effects[layer.effect].params) {
     const v = layer.params[p.key], name = `u_${p.key}`;
-    if (p.type === 'text' || p.type === 'curve' || p.type === 'lut') continue;
     if (p.type === 'color') uniforms[name] = hexToRgb(String(v));
     else if (p.type === 'wheel') uniforms[name] = wheelToRgb(String(v));
-    else uniforms[name] = Number(v);
+    else if (typeof p.def === 'number') uniforms[name] = Number(v);
   }
   return uniforms;
 };

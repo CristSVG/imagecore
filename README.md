@@ -34,7 +34,11 @@ Describe its settings and shader in `src/effects/` and add it to `src/effects/in
 
 ## Saved looks and links
 
-Saved looks and LUTs live in the browser's IndexedDB. A share link holds the whole look, compressed, after the `#`, so it never reaches a server. Everything read from a link or file goes through `readLook` in `src/document/look.ts`. When a setting is renamed or removed, raise the version there and convert old looks, so links people already shared keep working.
+Saved looks, LUTs, second photos and the last photo with its edits live in the browser's IndexedDB. A share link holds the whole look, compressed, after the `#`, so it never reaches a server. Everything read from a link or file goes through `readLook` in `src/document/look.ts`. When a setting is renamed or removed, raise the version there and convert old looks, so links people already shared keep working.
+
+## Offline
+
+The build writes a service worker (`src/offline/worker.js`, filled in by `vite.config.ts`) that keeps the whole app, so it works without a connection after the first visit and can be installed from the browser's menu. It only runs in a build, not in `npm run dev`. New files in `public/` that the app needs offline go in the list in `vite.config.ts`.
 
 ## Deploy
 

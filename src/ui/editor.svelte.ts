@@ -3,20 +3,28 @@ import { cores, findCore } from '../cores';
 import { measureAdapt } from '../document/adapt';
 import { croppedSize, noCrop, type Crop } from '../document/crop';
 import { createDoc, mixLayers, newLayer, newLayerIndex, setVibe, surprise, type Doc, type PhotoSettings } from '../document/document';
+import { withCrop } from '../document/recrop';
 import { History } from '../document/history';
 import { download, drawPhoto, encode, extensions, openPhoto, photoDrawer, PhotoError, scalePhoto, type ExportFormat, type Photo } from '../document/photo';
-import { cleanName, freeKey, fromLook, LookError, lutsOf, toLook, type Look } from '../document/look';
+import { cleanName, freeKey, fromLook, LookError, lutsOf, picturesOf, toLook, type Look } from '../document/look';
+import { effects } from '../effects';
+import { frameStyles, framePresets } from '../effects/frame';
+import { cubeText } from '../effects/grade';
+import { findPicture, rememberPicture } from '../effects/pictures';
+import { extendStroke, formatStrokes } from '../engine/brush';
 import { LutError, parseCube, rememberLut, type Lut } from '../effects/lut';
 import { Engine, type MixIn } from '../engine/engine';
 import { findFrame, frameLayout } from '../engine/frame';
 import { fitWithin } from '../engine/tiles';
 import type { Layer, ParamValue } from '../engine/types';
-import { discard, keep, loadAll, type SavedLook } from '../storage/library';
+import { BlockedError, clear, discard, keep, loadAll, refreshed, type SavedEdit, type SavedLook, type SavedPhoto } from '../storage/library';
+import { zip } from '../storage/zip';
 import { lookFromFile, lookFromHash, lookToFile, lookToHash } from '../storage/share';
 
 /** Helper textures are built at this size for both preview and export, so the two match. */
 const PREVIEW_SIDE = 1600;
 const THUMB_SIDE = 220;
+const PICTURE_SIDE = 2048;
 
 export class Editor {
   doc = $state<Doc>(createDoc(null));
@@ -33,6 +41,11 @@ export class Editor {
   /** Key of the layer whose mask is being placed on the photo. */
   maskKey = $state<string | null>(null);
   shownMask = $derived(this.doc.layers.find((l) => l.key === this.maskKey)?.mask ?? null);
+  /** The brush in hand, shared by every painted mask. */
+  brush = $state({ size: 0.1, soft: 0.6, erase: false });
+  /** The photo from last time, offered on the start screen. */
+  last = $state.raw<{ photo: SavedPhoto; doc: Doc | null } | null>(null);
+  pictureNames = $state.raw<Record<string, string>>({});
   /** Key of the layer just added, so its settings start open. */
   added = '';
   thumbs = $state.raw<Record<string, ImageData>>({});
@@ -61,6 +74,9 @@ export class Editor {
   private thumbQueue: string[] = [];
   private frame = 0;
   private opened = 0;
+  /** Ties a stored edit to the stored photo it belongs to. */
+  private token = '';
+  private saveTimer = 0;
 
   attach(canvas: HTMLCanvasElement) {
     try {
@@ -128,8 +144,7 @@ export class Editor {
       const { w, h } = fitWithin(full.w, full.h, PREVIEW_SIDE);
       this.preview = drawPhoto(this.photo.image, doc.crop, w, h);
       this.photoSize = { w, h };
-      const small = scalePhoto(this.preview, ...fit(this.preview, 128));
-      this.adaptLayer = measureAdapt(small.getContext('2d')!.getImageData(0, 0, small.width, small.height).data);
+      this.adaptLayer = measure(this.preview);
       this.engine?.setSource(this.preview);
     }
     if (cut || doc.adapt !== this.shownAdapt) {
@@ -138,7 +153,7 @@ export class Editor {
     }
   }
 
-  async open(file: Blob, name: string) {
+  async open(file: Blob, name: string, resume: Doc | null = null) {
     const turn = ++this.opened;
     this.opening = true;
     this.message = '';
@@ -150,10 +165,13 @@ export class Editor {
       this.shownCrop = '';
       this.cropping = false;
       // The look carries over to the next photo; the crop and the undo steps belong to the last one.
-      this.doc = this.doc.layers.length ? { ...$state.snapshot(this.doc), crop: noCrop() } : createDoc(cores[0].id);
+      if (resume) this.doc = resume;
+      else this.doc = this.doc.layers.length ? { ...$state.snapshot(this.doc), crop: noCrop() } : createDoc(cores[0].id);
       this.history = new History(JSON.stringify(this.doc));
       this.updateHistory();
       this.requestRender();
+      this.last = null;
+      this.keepPhoto(file, name);
     } catch (e) {
       if (turn === this.opened) this.message = e instanceof PhotoError ? e.message : 'That photo is too large for this browser.';
     } finally {
@@ -175,7 +193,8 @@ export class Editor {
     if (id === this.doc.look) return;
     this.visited[this.doc.look ?? ''] = $state.snapshot(this.doc);
     const { crop, adapt } = $state.snapshot(this.doc);
-    this.doc = { ...(this.visited[id ?? ''] ?? this.pristine(id)), crop, adapt };
+    const visited = this.visited[id ?? ''];
+    this.doc = { ...(visited ? this.recrop(visited, crop) : this.pristine(id)), crop, adapt };
     this.maskKey = null;
     this.lockedVibes.clear();
     this.lockedLayers.clear();
@@ -199,7 +218,7 @@ export class Editor {
   }
 
   applyCrop(crop: Crop) {
-    this.doc.crop = crop;
+    this.doc = this.recrop($state.snapshot(this.doc) as Doc, crop);
     this.cropping = false;
     this.commit();
   }
@@ -207,6 +226,29 @@ export class Editor {
   setParam(layer: number, key: string, value: ParamValue) {
     this.doc.layers[layer].params[key] = value;
   }
+
+  private recrop = (doc: Doc, crop: Crop): Doc => (this.photo ? withCrop(doc, crop, this.photo) : { ...doc, crop });
+
+  /** Picks a frame by its style, adding one if the look has none. -1 takes it off. */
+  chooseFrame(style: number) {
+    const at = this.doc.layers.findIndex((l) => l.effect === 'frame');
+    if (style < 0) {
+      if (at >= 0) this.doc.layers[at].on = false;
+    } else {
+      const preset = { ...framePresets[style], style };
+      if (at < 0) {
+        const layer = newLayer('frame', freeKey('frame', new Set(this.start.layers.map((l) => l.key))));
+        this.doc.layers.push({ ...layer, params: { ...layer.params, ...preset } });
+      } else {
+        this.doc.layers[at].on = true;
+        // Coming back to the look's own frame brings its own settings back too.
+        const own = this.start.layers.find((l) => l.key === this.doc.layers[at].key)?.params;
+        Object.assign(this.doc.layers[at].params, own?.style === style ? own : preset);
+      }
+    }
+    this.commit();
+  }
+  frameNames = frameStyles;
 
   addEffect(effect: string) {
     const key = freeKey(effect, new Set([...this.doc.layers, ...this.start.layers].map((l) => l.key)));
@@ -255,17 +297,108 @@ export class Editor {
     } else if ('x' in mask.params) Object.assign(mask.params, { x, y });
   }
 
+  /** Starts a brush stroke, or carries on with it. */
+  paint(x: number, y: number, first: boolean) {
+    const params = this.shownMask?.params;
+    if (!params) return;
+    const text = String(params.strokes);
+    if (first) params.strokes = [text, formatStrokes([{ ...this.brush, points: [[x, y]] }])].filter(Boolean).join(';');
+    else params.strokes = extendStroke(text, x, y, this.photoSize.w / this.photoSize.h);
+  }
+
   /** Loads what the user kept, then a look carried by the address, if any. */
   async load() {
     try {
-      const [saved, luts] = await Promise.all([loadAll('looks'), loadAll('luts')]);
+      const [saved, luts, pictures, session] = await Promise.all([loadAll('looks'), loadAll('luts'), loadAll('pictures'), loadAll('session')]);
       this.addLuts(luts);
-      this.saved = saved.sort((a, b) => b.saved - a.saved);
+      this.saved = saved.flatMap((s) => readable(() => ({ ...s, look: refreshed(s.look) })) ?? []).sort((a, b) => b.saved - a.saved);
+      const photo = session.find((s): s is SavedPhoto => s.id === 'photo');
+      const edit = session.find((s): s is SavedEdit => s.id === 'edit' && s.token === photo?.token);
+      if (photo && !this.photo) this.last = { photo, doc: edit ? readable(() => this.revive(edit.doc)) : null };
+
+      const used = new Set([...saved.map((s) => s.look), ...(edit ? [edit.doc] : [])].flatMap(picturesOf));
+      for (const p of pictures) {
+        if (used.has(p.id)) await this.addPicture(p.id, p.name, p.blob);
+        else await discard('pictures', p.id);
+      }
       this.renderThumbs();
-    } catch {
-      // Storage can be blocked, such as in a private window. Saving will say so.
+    } catch (e) {
+      // Storage can be off, such as in a private window. Saving will say so.
+      if (e instanceof BlockedError) this.message = 'Close other Imagecore tabs and reload to see your saved looks.';
     }
     await this.openLink();
+  }
+
+  /** Brings a stored edit up to date with the settings of this version. */
+  private revive(doc: Doc): Doc {
+    if (!doc.layers.length) return doc;
+    const known = this.saved.some((s) => s.id === doc.look) || findCore(doc.look);
+    return { ...fromLook(refreshed({ ...doc, name: '' }), known ? doc.look : doc.core), crop: doc.crop, adapt: doc.adapt };
+  }
+
+  /** Reopens the photo from last time. A look that arrived by link wins over the old edit. */
+  async resume() {
+    if (!this.last) return;
+    const { photo, doc } = this.last;
+    await this.open(photo.blob, photo.name, this.doc.layers.length ? null : doc);
+  }
+
+  async forget() {
+    this.last = null;
+    try {
+      await clear('session');
+    } catch {
+      this.message = 'This browser would not delete the photo. Clear this site\'s data in its settings instead.';
+    }
+  }
+
+  private async keepPhoto(blob: Blob, name: string) {
+    const token = (this.token = crypto.randomUUID());
+    try {
+      await keep('session', { id: 'photo', token, name, blob });
+      this.keepEdit();
+    } catch {
+      this.token = ''; // No room for it. Editing works as usual, it just is not kept.
+    }
+  }
+
+  private keepEdit() {
+    clearTimeout(this.saveTimer);
+    if (!this.token) return;
+    this.saveTimer = window.setTimeout(() => this.keepNow(), 400);
+  }
+
+  /** Also called as the page is hidden, which may be the last chance. */
+  keepNow() {
+    clearTimeout(this.saveTimer);
+    if (!this.token || !this.photo) return;
+    keep('session', { id: 'edit', token: this.token, doc: $state.snapshot(this.doc) as Doc }).catch(() => {});
+  }
+
+  private async addPicture(id: string, name: string, blob: Blob) {
+    const image = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    const { w, h } = fitWithin(image.width, image.height, PICTURE_SIDE);
+    const canvas = scalePhoto(image, w, h);
+    image.close();
+    rememberPicture({ id, name, canvas });
+    this.pictureNames = { ...this.pictureNames, [id]: name };
+    this.engine?.invalidate();
+    return canvas;
+  }
+
+  /** Loads a second photo and returns its id, or null after explaining why it failed. */
+  async readPicture(file: File): Promise<string | null> {
+    const id = `pic-${crypto.randomUUID()}`;
+    try {
+      const photo = await openPhoto(file, file.name);
+      photo.image.close();
+      const canvas = await this.addPicture(id, photo.name, file);
+      keep('pictures', { id, name: photo.name, blob: await encode(canvas, 'image/jpeg', 0.92) }).catch(() => {});
+      return id;
+    } catch (e) {
+      this.message = e instanceof PhotoError ? e.message : 'That photo could not be opened.';
+      return null;
+    }
   }
 
   async openLink() {
@@ -380,15 +513,34 @@ export class Editor {
 
   downloadLook(name: string) {
     const clean = cleanName(name);
-    download(lookToFile(toLook($state.snapshot(this.doc) as Doc, clean)), `${clean.replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase()}.imagecore.json`);
+    download(lookToFile(toLook($state.snapshot(this.doc) as Doc, clean)), `${fileName(clean)}.imagecore.json`);
   }
 
   usesLut = $derived(lutsOf(this.doc).length > 0);
+  usesPicture = $derived(picturesOf(this.doc).some((id) => findPicture(id)));
+  private colorLayers = (layers: Layer[]) => layers.filter((l) => effects[l.effect].colorOnly && !l.mask);
+  hasColors = $derived(this.colorLayers([...this.doc.layers, ...(this.doc.mix?.layers ?? [])]).some((l) => l.on && l.opacity > 0));
+
+  /** Saves the color part of the look for other editors. */
+  downloadLut(name: string) {
+    if (!this.engine) return;
+    const doc = $state.snapshot(this.doc) as Doc;
+    const size = 33, clean = cleanName(name);
+    const plain = this.engine.colorTable([], size);
+    const look = this.engine.colorTable(this.colorLayers(doc.layers), size);
+    const other = doc.mix && this.engine.colorTable(this.colorLayers(doc.mix.layers), size);
+    const table = look.map((v, i) => {
+      const mixed = other ? v + (other[i] - v) * doc.mix!.amount : v;
+      return plain[i] + (mixed - plain[i]) * doc.intensity;
+    });
+    download(new Blob([cubeText(clean, size, table)], { type: 'text/plain' }), `${fileName(clean)}.cube`);
+  }
 
   /** Ends one edit. A slider drag is many changes and one commit. */
   commit() {
     this.history.commit(JSON.stringify(this.doc));
     this.updateHistory();
+    this.keepEdit();
   }
 
   undo() { this.restore(this.history.undo()); }
@@ -397,6 +549,7 @@ export class Editor {
   private restore(state: string | null) {
     if (state) this.doc = JSON.parse(state);
     this.updateHistory();
+    this.keepEdit();
   }
 
   private updateHistory() {
@@ -421,27 +574,90 @@ export class Editor {
   }
 
   /** Size of the exported file when its long side is at most `side`; 0 means full size. */
-  exportSize(side: number) {
-    const full = croppedSize(this.doc.crop, this.photo!.w, this.photo!.h);
+  exportSize(side: number, photo: Photo = this.photo!, crop = this.doc.crop) {
+    const full = croppedSize(crop, photo.w, photo.h);
     const params = findFrame(this.doc.layers)?.params;
     const whole = frameLayout(params, full.w, full.h);
     const k = side ? Math.min(1, side / Math.max(whole.w, whole.h)) : 1;
-    const photo = { w: Math.max(1, Math.round(full.w * k)), h: Math.max(1, Math.round(full.h * k)) };
-    return { photo, whole: frameLayout(params, photo.w, photo.h) };
+    const inner = { w: Math.max(1, Math.round(full.w * k)), h: Math.max(1, Math.round(full.h * k)) };
+    return { photo: inner, whole: frameLayout(params, inner.w, inner.h) };
   }
 
-  async exportPhoto(side: number, format: ExportFormat, quality: number, onProgress: (done: number) => void) {
+  private exportName = (doc: Doc) => (this.isSaved ? fileName(this.nameOf(doc.look)) : doc.core ?? 'edited');
+
+  async exportPhoto({ side, format, quality }: ExportSettings, onProgress: (done: number) => void) {
     const { photo, engine } = this;
     if (!photo || !engine) throw new PhotoError('Open a photo first.');
-    const doc = $state.snapshot(this.doc);
+    const doc = $state.snapshot(this.doc) as Doc;
     const { w, h } = this.exportSize(side).photo;
     try {
       const canvas = await engine.export(photoDrawer(photo.image, doc.crop, w, h), w, h, this.stack(doc), doc.intensity, { onProgress, mix: this.mixIn(doc) });
-      download(await encode(canvas, format, quality), `${photo.name}-${this.isSaved ? this.nameOf(doc.look).replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase() : doc.core ?? 'edited'}.${extensions[format]}`);
+      download(await encode(canvas, format, quality), `${photo.name}-${this.exportName(doc)}.${extensions[format]}`);
     } catch (e) {
       throw e instanceof PhotoError ? e : new PhotoError('This browser ran out of room for an image that large. Choose a smaller size.');
     }
   }
+
+  /** Gives this look to many photos and saves them as one ZIP. The crop belongs to the open photo, so
+   *  the others keep their own shape. Returns the names of photos that failed. */
+  async exportMany(files: File[], { side, format, quality }: ExportSettings, onProgress: (done: number) => void, stopped: () => boolean): Promise<string[]> {
+    const doc = $state.snapshot(this.doc) as Doc;
+    const engine = new Engine(document.createElement('canvas')); // Its own, so the open photo is left alone.
+    const results: Array<{ name: string; blob: Blob }> = [], failed: string[] = [], used = new Set<string>();
+    try {
+      for (const [i, file] of files.entries()) {
+        if (stopped()) return [];
+        onProgress(i / files.length);
+        let photo: Photo | null = null;
+        try {
+          photo = await openPhoto(file, file.name);
+          const { w, h } = this.exportSize(side, photo, noCrop()).photo;
+          const small = fitWithin(photo.w, photo.h, PREVIEW_SIDE);
+          const preview = scalePhoto(photo.image, small.w, small.h);
+          engine.setSource(preview);
+          const adapt = doc.adapt && doc.core ? [measure(preview)] : [];
+          const canvas = await engine.export(photoDrawer(photo.image, noCrop(), w, h), w, h, [...adapt, ...doc.layers], doc.intensity, {
+            mix: doc.mix && { layers: [...adapt, ...mixLayers(doc)], amount: doc.mix.amount },
+            onProgress: (p) => onProgress((i + p) / files.length),
+          });
+          const name = freeKey(`${photo.name}-${this.exportName(doc)}`, used);
+          used.add(name);
+          results.push({ name: `${name}.${extensions[format]}`, blob: await encode(canvas, format, quality) });
+        } catch {
+          failed.push(file.name);
+        } finally {
+          photo?.image.close();
+        }
+      }
+    } finally {
+      engine.dispose();
+    }
+    if (stopped()) return [];
+    if (!results.length) throw new PhotoError('None of those photos could be exported. Try a smaller size, or JPEG photos.');
+    try {
+      download(await zip(results), `imagecore-${this.exportName(doc)}.zip`);
+    } catch {
+      throw new PhotoError('Those photos are too large for one ZIP file. Export fewer at a time, or choose a smaller size.');
+    }
+    return failed;
+  }
+}
+
+export type ExportSettings = { side: number; format: ExportFormat; quality: number };
+
+const fileName = (name: string) => name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'look';
+
+function readable<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch {
+    return null; // One damaged entry should not hide the rest.
+  }
+}
+
+function measure(preview: HTMLCanvasElement): Layer {
+  const small = scalePhoto(preview, ...fit(preview, 128));
+  return measureAdapt(small.getContext('2d')!.getImageData(0, 0, small.width, small.height).data);
 }
 
 function fit(canvas: HTMLCanvasElement, side: number): [number, number] {

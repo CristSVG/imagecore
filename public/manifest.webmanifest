@@ -1,0 +1,16 @@
+{
+  "name": "Imagecore",
+  "short_name": "Imagecore",
+  "description": "A photo editor built around ethereal and nostalgic looks. Photos stay on your device.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#767676",
+  "theme_color": "#c8c8c8",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

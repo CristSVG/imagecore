@@ -19,4 +19,9 @@ import { mount } from 'svelte';
 import './app.css';
 import App from './ui/App.svelte';
 
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  // Works offline after the first visit. Without it the app is the same, only online.
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
 mount(App, { target: document.getElementById('app')! });

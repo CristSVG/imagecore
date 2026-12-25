@@ -132,7 +132,7 @@ Each release is live and usable.
 - Save custom cores, export/import as files, share by link (settings only, never the photo)
 - Blend two cores; text and frames come from the first and stay solid
 
-### Release 4: finish
+### Release 4: finish (done)
 
 - Autosave and reopen, offline install, batch export
 - Brush mask, double exposure, more frames

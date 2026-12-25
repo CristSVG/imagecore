@@ -73,7 +73,7 @@ export function newLayerIndex(layers: Layer[]): number {
 }
 
 export const newLayer = (effect: string, key: string): Layer =>
-  ({ key, effect, on: true, opacity: 1, blend: 'normal', mask: null, params: defaultParams(effect) });
+  ({ key, effect, on: true, opacity: 1, blend: effects[effect].blend ?? 'normal', mask: null, params: defaultParams(effect) });
 
 /** The value a setting has in the untouched core. */
 function recipeValue(core: Core, layerKey: string, param: string): ParamValue {

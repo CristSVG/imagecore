@@ -112,7 +112,7 @@ test('a saved look can be changed and deleted', async ({ page }) => {
   await button(page, 'Delete for good?').click();
   await expect(button(page, 'Summer tape')).toHaveCount(0);
   const kept = await page.evaluate(() => new Promise((done) => {
-    const opening = indexedDB.open('imagecore', 1);
+    const opening = indexedDB.open('imagecore');
     opening.onsuccess = () => {
       const all = opening.result.transaction('looks').objectStore('looks').getAll();
       all.onsuccess = () => done(all.result.length);
@@ -172,4 +172,73 @@ test('look files and LUT files open', async ({ page }) => {
   await expect(other.getByText('is on your photo')).toBeVisible();
   expect(await canvasBytes(other)).toBe(negative);
   await other.close();
+});
+
+test('the last photo and its edits can be reopened, or forgotten', async ({ page }) => {
+  await page.goto('/');
+  await openSample(page);
+  await button(page, 'Aero').click();
+  await page.getByRole('spinbutton', { name: 'Gloss value' }).fill('85');
+  await page.keyboard.press('Tab');
+  const picture = await canvasBytes(page);
+  await page.waitForTimeout(900);
+  await page.reload();
+  await button(page, 'Continue last photo').click();
+  await expect(page.getByRole('spinbutton', { name: 'Gloss value' })).toHaveValue('85');
+  expect(await canvasBytes(page)).toBe(picture);
+  await page.waitForTimeout(600);
+  await page.reload();
+  await button(page, 'Forget it').click();
+  await expect(button(page, 'Continue last photo')).toHaveCount(0);
+  await page.reload();
+  await expect(button(page, 'Try it on a cat')).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(button(page, 'Continue last photo')).toHaveCount(0);
+});
+
+test('paint a mask, undo it, and pick a frame', async ({ page }) => {
+  await page.goto('/');
+  await openSample(page);
+  await button(page, 'Original').click();
+  await page.getByLabel('Add an effect').selectOption('vignette');
+  await page.getByLabel('Applies to').selectOption('brush');
+  await expect(button(page, 'Clear painting')).toBeDisabled();
+  const box = (await page.locator('main canvas').boundingBox())!;
+  const before = await canvasBytes(page);
+  await page.mouse.move(box.x + 60, box.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 200, box.y + 160, { steps: 6 });
+  await page.mouse.up();
+  await expect(button(page, 'Clear painting')).toBeEnabled();
+  expect(await canvasBytes(page)).not.toBe(before);
+  await button(page, 'Undo').click();
+  await expect(button(page, 'Clear painting')).toBeDisabled();
+  expect(await canvasBytes(page)).toBe(before);
+
+  const size = () => page.locator('main canvas').evaluate((c: HTMLCanvasElement) => c.width);
+  const bare = await size();
+  await page.getByLabel('Frame', { exact: true }).selectOption({ label: 'Film strip' });
+  await expect.poll(size).toBeGreaterThan(bare);
+  await page.getByLabel('Frame', { exact: true }).selectOption({ label: 'None' });
+  await expect.poll(size).toBe(bare);
+});
+
+test('one look on many photos comes back as a ZIP, naming the ones that failed', async ({ page }) => {
+  await page.goto('/');
+  await openSample(page);
+  await button(page, 'Export').click();
+  const photo = await page.request.get('/sample.jpg').then((r) => r.body());
+  await page.getByLabel('Photos to give this look').setInputFiles([
+    { name: 'a.jpg', mimeType: 'image/jpeg', buffer: photo }, { name: 'a.png', mimeType: 'image/jpeg', buffer: photo },
+    { name: 'broken.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('no') },
+  ]);
+  await page.getByLabel('Size').selectOption('1080');
+  const saving = page.waitForEvent('download');
+  await button(page, 'Export 3').click();
+  const file = await saving;
+  expect(file.suggestedFilename()).toBe('imagecore-halo.zip');
+  const text = (await import('node:fs')).readFileSync(await file.path()).toString('latin1');
+  expect(text).toContain('a-halo.jpg');
+  expect(text).toContain('a-halo-2.jpg');
+  await expect(page.getByText('could not be opened or exported: broken.jpg.')).toBeVisible();
 });

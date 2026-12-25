@@ -70,9 +70,10 @@
     <div class="buttons">
       <button class="button outlined" onclick={copy} disabled={empty}>Copy link</button>
       <button class="button outlined" onclick={() => attempt(async () => editor.downloadLook(name))} disabled={empty}>Save as file</button>
+      <button class="button outlined" onclick={() => attempt(async () => editor.downloadLut(name))} disabled={!editor.hasColors}>Save colors as LUT</button>
       <button class="button outlined" onclick={() => picker.click()}>Open a file</button>
     </div>
-    <p>Links and files hold the settings, never your photo.{editor.usesLut ? ' Links leave out LUT files; use a file to include them.' : ''}</p>
+    <p>Links and files hold the settings, never your photo.{editor.usesLut ? ' Links leave out LUT files; use a file to include them.' : ''}{editor.usesPicture ? ' The second photo of a double exposure is left out too.' : ''} A LUT holds the color changes alone, for use in other editors.</p>
     <input
       bind:this={picker} class="visually-hidden" type="file" accept=".json,.imagecore" tabindex="-1" aria-label="Open a look file"
       onchange={(e) => openLook(e.currentTarget.files?.[0])}

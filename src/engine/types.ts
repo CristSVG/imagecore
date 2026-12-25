@@ -31,7 +31,11 @@ export type CurveParam = Base & { type: 'curve'; def: string };
 export type WheelParam = Base & { type: 'wheel'; def: string };
 /** The id of a loaded color table, or nothing. */
 export type LutParam = Base & { type: 'lut'; def: string };
-export type ParamDef = CurveParam | WheelParam | LutParam | RangeParam | ColorParam | ChoiceParam | TextParam | SeedParam;
+/** Brush strokes, see brush.ts. */
+export type StrokesParam = Base & { type: 'strokes'; def: string };
+/** The id of a second photo, or nothing. */
+export type PictureParam = Base & { type: 'picture'; def: string };
+export type ParamDef = StrokesParam | PictureParam | CurveParam | WheelParam | LutParam | RangeParam | ColorParam | ChoiceParam | TextParam | SeedParam;
 
 /** Tools an effect uses to build helper textures from the picture it receives. */
 export type AuxTools = {
@@ -64,6 +68,12 @@ export type EffectDef = {
   overlay?: boolean;
   /** Drawn around the finished photo rather than within the stack. See frame.ts. */
   frame?: boolean;
+  /** Turns each color into another no matter where it is, so it fits in a LUT. */
+  colorOnly?: boolean;
+  /** The blend mode a new layer starts with. */
+  blend?: BlendMode;
+  /** False while something it needs is missing, which leaves the layer out. */
+  ready?(params: Params): boolean;
   /** Set by the editor from the photo, so it is not offered as a setting. */
   hidden?: boolean;
   /** How far the shader reads from its own pixel, as a fraction of the long side. */

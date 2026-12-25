@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ParamDef, ParamValue } from '../engine/types';
+  import BrushField from './BrushField.svelte';
   import CurveField from './CurveField.svelte';
   import type { Editor } from './editor.svelte';
   import Slider from './Slider.svelte';
@@ -13,9 +14,9 @@
   const commit = () => editor.commit();
   const finish = (v: ParamValue) => { onchange(v); commit(); };
 
-  async function loadLut(file: File | undefined) {
-    const table = file && await editor.readLut(file);
-    if (table) finish(table);
+  async function load(file: File | undefined, read: (file: File) => Promise<string | null>) {
+    const id = file && await read(file);
+    if (id) finish(id);
   }
 </script>
 
@@ -23,6 +24,18 @@
   <Slider label={p.label} value={Number(value)} min={p.min} max={p.max} show={p.show} digits={p.digits} base={Number(base)} {onchange} oncommit={commit} />
 {:else if p.type === 'curve'}
   <CurveField label="{p.label} curve" value={String(value)} base={String(base)} {onchange} oncommit={commit} />
+{:else if p.type === 'strokes'}
+  <BrushField {editor} value={String(value)} onclear={() => finish('')} />
+{:else if p.type === 'picture'}
+  <div class="line">
+    <span>{p.label}</span>
+    <span class="file">{editor.pictureNames[String(value)] ?? 'None yet'}</span>
+  </div>
+  <button class="button outlined" onclick={() => picker?.click()}>Choose a photo</button>
+  <input
+    bind:this={picker} class="visually-hidden" type="file" accept="image/*,.heic,.heif" tabindex="-1" aria-label="Choose the second photo"
+    onchange={(e) => { load(e.currentTarget.files?.[0], (f) => editor.readPicture(f)); e.currentTarget.value = ''; }}
+  />
 {:else if p.type === 'wheel'}
   <WheelField label={p.label} value={String(value)} base={String(base)} {onchange} oncommit={commit} />
 {:else}
@@ -50,12 +63,13 @@
     <button class="button outlined" onclick={() => picker?.click()}>Load a .cube file</button>
     <input
       bind:this={picker} class="visually-hidden" type="file" accept=".cube" tabindex="-1" aria-label="Load a .cube file"
-      onchange={(e) => { loadLut(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }}
+      onchange={(e) => { load(e.currentTarget.files?.[0], (f) => editor.readLut(f)); e.currentTarget.value = ''; }}
     />
   {/if}
 {/if}
 
 <style>
+  .file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); }
   .swatch { width: 58px; height: 28px; padding: 2px; border: 1px solid #7a7a7a; border-radius: var(--radius); background: var(--lit); cursor: pointer; }
   @media (pointer: coarse) { .swatch { height: 38px; } }
 </style>

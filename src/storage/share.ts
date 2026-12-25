@@ -34,7 +34,9 @@ const fromBase64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCo
 
 export async function lookToHash(look: Look): Promise<string> {
   const packed = new Blob([JSON.stringify(packLook(look))]).stream().pipeThrough(new CompressionStream('deflate-raw'));
-  return PREFIX + toBase64(await readAll(packed)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  const hash = PREFIX + toBase64(await readAll(packed)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  if (hash.length > MAX_LINK) throw new LookError('This look has too much brushwork for a link. Save it as a file instead.');
+  return hash;
 }
 
 /** Returns null when the address holds no look. */

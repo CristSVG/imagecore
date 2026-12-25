@@ -52,6 +52,7 @@
   {onkeydown}
   onhashchange={() => editor.openLink()}
   onkeyup={(e) => e.key.toLowerCase() === 'c' && (editor.comparing = false)}
+  onpagehide={() => editor.keepNow()}
   onblur={() => (editor.comparing = false)}
   {onpaste}
   ondragover={(e) => { e.preventDefault(); dragging = true; }}
@@ -91,6 +92,8 @@
 
 {#if exporting}<ExportDialog {editor} onclose={() => (exporting = false)} />{/if}
 {#if saving}<SaveDialog {editor} onclose={() => (saving = false)} />{/if}
+
+<svelte:document onvisibilitychange={() => document.hidden && editor.keepNow()} />
 
 <style>
   .app {

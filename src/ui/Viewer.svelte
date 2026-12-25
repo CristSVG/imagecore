@@ -42,13 +42,18 @@
   const layout = $derived(editor.size);
   /** While a mask is shown, one finger or the mouse places it; two fingers still zoom. */
   const places = $derived(!!editor.shownMask && editor.shownMask.type !== 'light');
+  const brushing = $derived(editor.shownMask?.type === 'brush');
+  const ring = $derived(editor.brush.size * 2 * Math.min(editor.photoSize.w, editor.photoSize.h) * fit * zoom);
   let placing = false;
-  function place(e: PointerEvent) {
+  /** The mask before this touch, to put back when the touch turns out to be a pinch. */
+  let before = '';
+  let cursor = $state<{ x: number; y: number } | null>(null);
+  function place(e: PointerEvent, first = false) {
     const r = canvas.getBoundingClientRect();
-    editor.placeMask(
-      (((e.clientX - r.left) / r.width) * layout.w - layout.x) / editor.photoSize.w,
-      (((e.clientY - r.top) / r.height) * layout.h - layout.y) / editor.photoSize.h,
-    );
+    const x = (((e.clientX - r.left) / r.width) * layout.w - layout.x) / editor.photoSize.w;
+    const y = (((e.clientY - r.top) / r.height) * layout.h - layout.y) / editor.photoSize.h;
+    if (brushing) editor.paint(x, y, first);
+    else editor.placeMask(x, y);
   }
 
   let area: HTMLElement;
@@ -62,20 +67,27 @@
     if (!editor.photo || (e.target as Element).closest('button, [role=slider]')) return;
     area.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, local(e));
-    placing = places && pointers.size === 1 && e.button === 0;
-    if (placing) place(e);
+    if (placing && pointers.size > 1) {
+      Object.assign(editor.shownMask!.params, JSON.parse(before));
+      placing = false;
+    } else if (places && pointers.size === 1 && e.button === 0) {
+      placing = true;
+      before = JSON.stringify(editor.shownMask!.params);
+      place(e, true);
+    }
   }
   function onpointermove(e: PointerEvent) {
-    const before = pointers.get(e.pointerId);
-    if (!before) return;
+    cursor = brushing && e.pointerType === 'mouse' ? local(e) : null;
+    const last = pointers.get(e.pointerId);
+    if (!last) return;
     const now = local(e);
     const other = [...pointers].find(([id]) => id !== e.pointerId)?.[1];
     if (other) {
-      const from = Math.hypot(before.x - other.x, before.y - other.y);
+      const from = Math.hypot(last.x - other.x, last.y - other.y);
       const to = Math.hypot(now.x - other.x, now.y - other.y);
       zoomAt(zoom * (to / Math.max(from, 1)), (now.x + other.x) / 2, (now.y + other.y) / 2);
     } else if (placing) place(e);
-    else limitPan(pan.x + now.x - before.x, pan.y + now.y - before.y);
+    else limitPan(pan.x + now.x - last.x, pan.y + now.y - last.y);
     pointers.set(e.pointerId, now);
   }
   function endPointer(e: PointerEvent) {
@@ -114,7 +126,7 @@
 <main
   bind:this={area} bind:clientWidth={boxW} bind:clientHeight={boxH} {@attach wheel}
   inert={editor.cropping} class={{ dragging, zoomed: zoom > 1, places }}
-  {onpointerdown} {onpointermove} onpointerup={endPointer} onpointercancel={endPointer}
+  {onpointerdown} {onpointermove} onpointerup={endPointer} onpointercancel={endPointer} onpointerleave={() => (cursor = null)}
 >
   <div class="stage" hidden={!editor.photo} style="width:{w}px; height:{h}px; transform:translate(calc(-50% + {pan.x}px), calc(-50% + {pan.y - strip / 2}px))">
     <canvas bind:this={canvas}>{editor.comparing ? 'Original photo' : 'Edited photo'}</canvas>
@@ -133,6 +145,10 @@
     {/if}
   </div>
 
+  {#if cursor && brushing}
+    <span class="ring" style="left:{cursor.x}px; top:{cursor.y}px; width:{ring}px; height:{ring}px"></span>
+  {/if}
+
   {#if editor.unsupported}
     <div class="intro">
       <h2>This browser cannot run Imagecore</h2>
@@ -143,9 +159,13 @@
       <h2>Start with a photo</h2>
       <p>Open, paste or drop one, pick a core, then change as much of it as you like. Photos stay on your device.</p>
       <div class="actions">
-        <button class="button primary" onclick={onopen} disabled={editor.opening}>{editor.opening ? 'Opening' : 'Open a photo'}</button>
+        {#if editor.last}<button class="button primary" onclick={() => editor.resume()} disabled={editor.opening}>Continue last photo</button>{/if}
+        <button class={['button', editor.last ? 'outlined' : 'primary']} onclick={onopen} disabled={editor.opening}>{editor.opening ? 'Opening' : 'Open a photo'}</button>
         <button class="button outlined" onclick={() => editor.openSample()} disabled={editor.opening}>Try it on a cat</button>
       </div>
+      {#if editor.last}
+        <p class="kept">"{editor.last.photo.name}" is kept in this browser. <button class="button" onclick={() => editor.forget()}>Forget it</button></p>
+      {/if}
     </div>
   {:else}
     <div class="tools">
@@ -177,6 +197,7 @@
   main.zoomed:active { cursor: grabbing; }
   main.places, main.places:active { cursor: crosshair; }
   .spot { position: absolute; width: 22px; height: 22px; margin: -11px; border: 2px solid var(--lit); border-radius: 50%; box-shadow: 0 0 0 1px var(--ink), inset 0 0 0 1px var(--ink); pointer-events: none; }
+  .ring { position: absolute; translate: -50% -50%; border: 1px solid var(--lit); border-radius: 50%; box-shadow: 0 0 0 1px var(--ink); pointer-events: none; }
   .stage { position: absolute; left: 50%; top: 50%; }
   .stage[hidden] { display: none; }
   canvas { display: block; width: 100%; height: 100%; }
@@ -190,6 +211,7 @@
   .intro { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 max(24px, 9vw); color: var(--ink); }
   .intro h2 { font-size: clamp(38px, 8vw, 104px); font-weight: 600; font-stretch: 75%; line-height: 0.98; letter-spacing: -0.035em; color: var(--lit); max-width: 11ch; }
   .intro p { margin: 20px 0 28px; font-size: 17px; max-width: 42ch; font-weight: 550; }
+  .intro .kept { margin: 16px 0 0; font-size: 14px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .actions .button { min-height: 44px; padding: 0 20px; }
   .actions .outlined:hover { background: var(--panel); }

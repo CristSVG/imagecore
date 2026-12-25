@@ -51,7 +51,7 @@ vec3 effect(vec2 uv, vec3 c) {
 };
 
 export const dyeFade: EffectDef = {
-  id: 'dyeFade', name: 'Dye fade', group: 'Film',
+  id: 'dyeFade', name: 'Dye fade', group: 'Film', colorOnly: true,
   params: [
     amount('cyan', 'Cyan loss', 0.4),
     amount('magenta', 'Magenta loss', 0.1),

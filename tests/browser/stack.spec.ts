@@ -11,8 +11,10 @@ async function setup(page: Page) {
     const masks = await load('/src/engine/masks.ts');
     const { scalePhoto, photoDrawer } = await load('/src/document/photo.ts');
     const { noCrop } = await load('/src/document/crop.ts');
-    const lut = await load('/src/effects/lut.ts');
+    const lut = { ...await load('/src/effects/lut.ts'), ...await load('/src/effects/grade.ts'), ...await load('/src/effects/pictures.ts'), ...await load('/src/engine/brush.ts') };
     const photo = await createImageBitmap(await (await fetch('/sample.jpg')).blob());
+    const second = scalePhoto(photo, 300, 300);
+    lut.rememberPicture({ id: 'pic-1', name: 'x', canvas: second });
     const engine = new Engine(document.createElement('canvas'));
     engine.setSource(scalePhoto(photo, 600, 399));
     const pixels = (c: HTMLCanvasElement) => {
@@ -34,7 +36,7 @@ async function setup(page: Page) {
     };
     const draw = photoDrawer(photo, noCrop(), photo.width, photo.height);
     const save = async (layers: unknown[], options: object, intensity = 1) => pixels(await engine.export(draw, photo.width, photo.height, layers, intensity, options));
-    Object.assign(window, { t: { ...doc, ...masks, ...lut, show, layer, compare, save } });
+    Object.assign(window, { t: { engine, ...doc, ...masks, ...lut, show, layer, compare, save } });
   });
 }
 declare const t: any;
@@ -135,4 +137,78 @@ test('masks, blending and a second core export without seams and like the previe
   });
   expect(r.worst).toBeLessThanOrEqual(2);
   expect(r.mean).toBeLessThan(0.01);
+});
+
+test('a painted mask limits an effect, can be erased, and exports without seams', async ({ page }) => {
+  await setup(page);
+  const r = await page.evaluate(async () => {
+    const plain = t.show([]);
+    const at = (d: Uint8ClampedArray, x: number, y: number) => d[(y * 600 + x) * 4 + 1] / plain[(y * 600 + x) * 4 + 1];
+    const mask = (strokes: object[]) => ({ type: 'brush', invert: false, params: { strokes: t.formatStrokes(strokes) } });
+    const dark = (strokes: object[]) => t.layer('light', { exposure: -2 }, { mask: mask(strokes) });
+    const line = { erase: false, size: 0.12, soft: 0.6, points: [[0.1, 0.5], [0.9, 0.5]] };
+    const one = t.show([dark([line])]);
+    const erased = t.show([dark([line, { ...line, erase: true, points: [[0.7, 0.5], [0.9, 0.5]] }])]);
+    const layers = [dark([line])];
+    return {
+      on: [at(one, 300, 200), at(one, 480, 200)], off: at(one, 300, 30), erased: [at(erased, 300, 200), at(erased, 480, 200)],
+      empty: t.compare(plain, t.show([dark([])])).worst,
+      seams: t.compare(await t.save(layers, { tile: 4096 }), await t.save(layers, { tile: 300 })).worst,
+    };
+  });
+  expect(Math.max(...r.on)).toBeLessThan(0.65);
+  expect(r.off).toBeCloseTo(1, 1);
+  expect(r.erased[0]).toBeLessThan(0.65);
+  expect(r.erased[1]).toBeCloseTo(1, 1);
+  expect(r.empty).toBeLessThanOrEqual(1);
+  expect(r.seams).toBeLessThanOrEqual(2);
+});
+
+test('double exposure waits for its photo, brightens by default, and exports without seams', async ({ page }) => {
+  await setup(page);
+  const r = await page.evaluate(async () => {
+    const plain = t.show([]);
+    const layers = [t.layer('double', { picture: 'pic-1', scale: 0.7, angle: 20, x: 0.2 })];
+    const seen = t.show(layers);
+    let darker = 0;
+    for (let i = 0; i < seen.length; i++) darker = Math.max(darker, plain[i] - seen[i]);
+    return {
+      missing: t.compare(plain, t.show([t.layer('double', { picture: 'pic-gone' })])).worst, darker, mean: t.compare(plain, seen).mean,
+      seams: t.compare(await t.save(layers, { tile: 4096 }), await t.save(layers, { tile: 300 })).worst,
+    };
+  });
+  expect(r.missing).toBe(0);
+  expect(r.darker).toBeLessThanOrEqual(2);
+  expect(r.mean).toBeGreaterThan(10);
+  expect(r.seams).toBeLessThanOrEqual(2);
+});
+
+test('every frame style is different and exports without seams', async ({ page }) => {
+  await setup(page);
+  const r = await page.evaluate(async () => {
+    const out = [];
+    let last: Uint8ClampedArray | null = null;
+    for (const style of [0, 1, 2, 3, 4]) {
+      const layers = [t.layer('frame', { style, width: 0.12, color: '#804020' })];
+      const whole = await t.save(layers, { tile: 4096 });
+      out.push({ style, seams: t.compare(whole, await t.save(layers, { tile: 700 })).worst, change: last ? t.compare(whole, last).worst : 255 });
+      last = whole;
+    }
+    return out;
+  });
+  // Compared whole, so a failure says which style it was.
+  expect(r.filter(({ seams, change }) => seams > 2 || change <= 40)).toEqual([]);
+});
+
+test('an exported LUT gives the same colors as the effects it came from', async ({ page }) => {
+  await setup(page);
+  const r = await page.evaluate(() => {
+    const layers = [t.layer('light', { contrast: 0.3, exposure: 0.3 }), t.layer('split'), t.layer('dyeFade'), t.layer('curves', { red: '0,0.1 0.5,0.6 1,1' })];
+    const table = t.parseCube(t.cubeText('Test "x"', 33, t.engine.colorTable(layers, 33)), 'x.cube');
+    t.rememberLut(table);
+    return { name: table.name, ...t.compare(t.show(layers), t.show([t.layer('lut', { table: table.id })])) };
+  });
+  expect(r.name).toBe("Test 'x'");
+  expect(r.mean).toBeLessThan(1);
+  expect(r.worst).toBeLessThan(12);
 });

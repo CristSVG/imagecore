@@ -25,7 +25,7 @@ export const fromLook = (look: Look, id: string | null, photo?: PhotoSettings): 
 };
 
 const differing = (defs: ParamDef[], params: Params) =>
-  Object.fromEntries(defs.filter((p) => params[p.key] !== p.def).map((p) => [p.key, params[p.key]]));
+  Object.fromEntries(defs.filter((p) => p.type !== 'picture' && params[p.key] !== p.def).map((p) => [p.key, params[p.key]]));
 
 const packLayer = ({ key, effect, on, opacity, blend, mask, params }: Layer) => ({
   key, effect,
@@ -36,7 +36,7 @@ const packLayer = ({ key, effect, on, opacity, blend, mask, params }: Layer) => 
   params: differing(effects[effect].params, params),
 });
 
-/** Plain data for a link or a file. Settings at their default are left out to keep links short. */
+/** Plain data for a link or a file. Second photos are left out, and settings at their default are left out to keep links short. */
 export const packLook = (look: Look) => ({
   app: 'imagecore', version: VERSION, ...look,
   layers: look.layers.map(packLayer),
@@ -98,7 +98,10 @@ export function readLook(value: unknown): Look {
   };
 }
 
-/** The color tables a look uses. */
-export const lutsOf = (look: Pick<Look, 'layers' | 'mix'>): string[] => [
-  ...new Set([...look.layers, ...(look.mix?.layers ?? [])].filter((l) => l.effect === 'lut').map((l) => String(l.params.table)).filter(Boolean)),
+const settingsOf = (look: Pick<Look, 'layers' | 'mix'>, effect: string, key: string): string[] => [
+  ...new Set([...look.layers, ...(look.mix?.layers ?? [])].filter((l) => l.effect === effect).map((l) => String(l.params[key])).filter(Boolean)),
 ];
+/** The color tables a look uses. */
+export const lutsOf = (look: Pick<Look, 'layers' | 'mix'>) => settingsOf(look, 'lut', 'table');
+/** The second photos a look uses. */
+export const picturesOf = (look: Pick<Look, 'layers' | 'mix'>) => settingsOf(look, 'double', 'picture');

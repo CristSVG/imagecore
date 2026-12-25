@@ -2,7 +2,7 @@ import type { EffectDef } from '../engine/types';
 import { amount, color, range, signed } from './define';
 
 export const light: EffectDef = {
-  id: 'light', name: 'Light', group: 'Light',
+  id: 'light', name: 'Light', group: 'Light', colorOnly: true,
   params: [
     range('exposure', 'Exposure', 0, -3, 3, 1, 2),
     signed('contrast', 'Contrast'),
@@ -31,7 +31,7 @@ vec3 effect(vec2 uv, vec3 c) {
 };
 
 export const colorBalance: EffectDef = {
-  id: 'color', name: 'Color', group: 'Color',
+  id: 'color', name: 'Color', group: 'Color', colorOnly: true,
   params: [
     signed('temperature', 'Temperature'),
     signed('tint', 'Tint'),
@@ -51,7 +51,7 @@ vec3 effect(vec2 uv, vec3 c) {
 };
 
 export const split: EffectDef = {
-  id: 'split', name: 'Split tone', group: 'Color',
+  id: 'split', name: 'Split tone', group: 'Color', colorOnly: true,
   params: [
     color('shadowColor', 'Shadow color', '#1f4a5c'),
     amount('shadowAmount', 'Shadow amount', 0.3),

@@ -1,4 +1,5 @@
 import { formatCurve, parseCurve } from '../effects/curve';
+import { formatStrokes, parseStrokes } from '../engine/brush';
 import type { ParamDef, Params, ParamValue } from '../engine/types';
 
 /** Turns anything into a usable value for a setting: kept if valid, moved into range, or the default. */
@@ -13,6 +14,8 @@ export function cleanValue(def: ParamDef, value: unknown): ParamValue {
     case 'text': return text ? value.slice(0, def.maxLength) : def.def;
     case 'curve': return text && value.length < 400 ? formatCurve(parseCurve(value)) : def.def;
     case 'wheel': return text ? formatWheel(...parseWheel(value)) : def.def;
+    case 'strokes': return text ? formatStrokes(parseStrokes(value)) : def.def;
+    case 'picture': return text && /^pic-[0-9a-f-]+$/.test(value) ? value : def.def;
     case 'lut': return text && /^lut-\d+-[0-9a-f]+$/.test(value) ? value : def.def;
   }
 }

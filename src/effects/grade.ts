@@ -4,7 +4,7 @@ import { amount, signed } from './define';
 import { findLut, lutPixels } from './lut';
 
 export const curves: EffectDef = {
-  id: 'curves', name: 'Curves', group: 'Color',
+  id: 'curves', name: 'Curves', group: 'Color', colorOnly: true,
   params: [['all', 'All'], ['red', 'Red'], ['green', 'Green'], ['blue', 'Blue']].map(([key, label]): ParamDef =>
     ({ key, label, type: 'curve', def: STRAIGHT, section: label })),
   aux(_input, p, t) {
@@ -21,7 +21,7 @@ vec3 effect(vec2 uv, vec3 c) {
 };
 
 export const wheels: EffectDef = {
-  id: 'wheels', name: 'Color wheels', group: 'Color',
+  id: 'wheels', name: 'Color wheels', group: 'Color', colorOnly: true,
   params: [['shadows', 'Shadows'], ['mids', 'Midtones'], ['lights', 'Highlights']].flatMap(([key, label]): ParamDef[] => [
     { key, label: `${label} color`, type: 'wheel', def: '0,0', section: label },
     { ...signed(`${key}Level`, `${label} brightness`), section: label },
@@ -42,7 +42,7 @@ const BANDS: Array<[string, string, number]> = [
 ];
 
 export const hsl: EffectDef = {
-  id: 'hsl', name: 'Colors one by one', group: 'Color',
+  id: 'hsl', name: 'Colors one by one', group: 'Color', colorOnly: true,
   params: BANDS.flatMap(([key, name]): ParamDef[] => [
     { ...signed(`${key}Hue`, 'Hue'), section: name },
     { ...signed(`${key}Sat`, 'Saturation'), section: name },
@@ -73,7 +73,7 @@ ${BANDS.map(([k, , at], i) => {
 };
 
 export const lut: EffectDef = {
-  id: 'lut', name: 'LUT file', group: 'Color',
+  id: 'lut', name: 'LUT file', group: 'Color', colorOnly: true,
   params: [{ key: 'table', label: 'Color table', type: 'lut', def: '' }, amount('amount', 'Amount', 1)],
   aux(_input, p, t) {
     const { pixels, size } = lutPixels(findLut(String(p.table)));
@@ -89,4 +89,10 @@ vec3 effect(vec2 uv, vec3 c) {
   vec3 o = mix(texture(uAux0, at + vec2(b / n, 0.0)).rgb, texture(uAux0, at + vec2((b + 1.0) / n, 0.0)).rgb, p.b - b);
   return toL(mix(e, o, u_amount));
 }`,
+};
+
+/** Writes a table as a .cube file. */
+export const cubeText = (title: string, size: number, data: Float32Array) => {
+  const rows = Array.from({ length: size ** 3 }, (_, i) => [0, 1, 2].map((c) => Math.min(1, Math.max(0, data[i * 3 + c])).toFixed(6)).join(' '));
+  return `TITLE "${title.replaceAll('"', "'")}"\nLUT_3D_SIZE ${size}\n${rows.join('\n')}\n`;
 };

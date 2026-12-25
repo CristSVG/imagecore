@@ -1,3 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { withCrop } from '../../src/document/recrop';
+import { extendStroke, formatStrokes, parseStrokes } from '../../src/engine/brush';
+import { crc32, zip } from '../../src/storage/zip';
 import { describe, expect, it } from 'vitest';
 import { cores } from '../../src/cores';
 import { measureAdapt } from '../../src/document/adapt';
@@ -283,4 +290,81 @@ describe('LUT files', () => {
       expect(() => parseCube(bad, 'bad.cube')).toThrow('not a complete');
     }
   });
+});
+
+describe('brush', () => {
+  const stroke = { erase: false, size: 0.1, soft: 0.6, points: [[0.25, 0.5], [-0.1, 1.2]] as Array<[number, number]> };
+  it('survives being written as text', () => {
+    const strokes = [stroke, { ...stroke, erase: true, size: 0.02 }];
+    expect(parseStrokes(formatStrokes(strokes))).toEqual(strokes);
+  });
+  it('ignores damage', () => {
+    for (const bad of ['', 'x', 'p100/60:', 'p0/10:1,1', 'p100/60:1', 'p1/1:1,1,1', 'p'.repeat(300_000)]) expect(parseStrokes(bad)).toEqual([]);
+    expect(parseStrokes(`junk;${formatStrokes([stroke])}`)).toHaveLength(1);
+  });
+  it('skips points the brush does not need', () => {
+    const text = formatStrokes([{ ...stroke, points: [[0.5, 0.5]] }]);
+    expect(extendStroke(text, 0.501, 0.5, 1.5)).toBe(text);
+    expect(parseStrokes(extendStroke(text, 0.6, 0.5, 1.5))[0].points).toEqual([[0.5, 0.5], [0.6, 0.5]]);
+  });
+});
+
+describe('masks follow the crop', () => {
+  const photo = { w: 400, h: 300 };
+  const doc = () => {
+    const d = createDoc(null);
+    d.layers = (['radial', 'linear', 'brush'] as const).map((type) => ({ ...newLayer('light', type), mask: createMask(type) }));
+    d.layers[0].mask!.params = { ...d.layers[0].mask!.params, x: 0.6, y: 0.4, size: 0.2, stretch: 2 };
+    d.layers[1].mask!.params.angle = 30;
+    d.layers[2].mask!.params.strokes = formatStrokes([{ erase: false, size: 0.1, soft: 0.5, points: [[0.6, 0.4]] }]);
+    return d;
+  };
+  it('keeps the same spot after cutting, and comes back', () => {
+    const cut = withCrop(doc(), { ...noCrop(), x: 0.25, y: 0, w: 0.5, h: 1 }, photo);
+    const p = cut.layers[0].mask!.params;
+    expect(p.x).toBeCloseTo(0.7);
+    expect(p.y).toBeCloseTo(0.4);
+    expect(p.size).toBeCloseTo(0.3); // 60 px, now measured against a short side of 200.
+    expect(parseStrokes(String(cut.layers[2].mask!.params.strokes))[0].points[0][0]).toBeCloseTo(0.7);
+    const back = withCrop(cut, noCrop(), photo);
+    expect(back.layers[0].mask!.params.size).toBeCloseTo(0.2);
+    expect(back.layers[2].mask).toEqual(doc().layers[2].mask);
+  });
+  it('turns with the photo', () => {
+    const turned = withCrop(doc(), { ...noCrop(), turns: 1 }, photo);
+    const [circle, line] = turned.layers.map((l) => l.mask!.params);
+    expect([circle.x, circle.y, circle.stretch, circle.size].map(Number)).toEqual([0.6, 0.6, 0.5, 0.4].map((v) => expect.closeTo(v)));
+    expect(line.angle).toBeCloseTo(120);
+  });
+});
+
+describe('zip', () => {
+  it('matches the known checksum', () => {
+    expect(crc32(new TextEncoder().encode('123456789'))).toBe(0xcbf43926);
+  });
+  it('is accepted by another program, names included', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'zip-')), 'a.zip');
+    const packed = await zip([{ name: 'k\u00e4\u00e4k-1.jpg', blob: new Blob(['one']) }, { name: 'b.jpg', blob: new Blob([new Uint8Array(5000)]) }]);
+    writeFileSync(file, new Uint8Array(await packed.arrayBuffer()));
+    const out = execFileSync('python3', ['-c', 'import sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);print(z.testzip(),ascii(z.namelist()),z.read(z.namelist()[0]))', file]).toString().trim();
+    expect(out).toBe("None ['k\\xe4\\xe4k-1.jpg', 'b.jpg'] b'one'");
+  });
+});
+
+it('links and files leave the second photo out', async () => {
+  const doc = createDoc('halo');
+  doc.layers.push(newLayer('double', 'double'));
+  doc.layers.at(-1)!.params.picture = 'pic-1234';
+  expect(doc.layers.at(-1)!.blend).toBe('screen');
+  const look = toLook(doc, 'x');
+  expect(look.layers.at(-1)!.params.picture).toBe('pic-1234');
+  expect(await lookToFile(look).text()).not.toContain('pic-1234');
+  expect((await lookFromHash(await lookToHash(look)))!.layers.at(-1)!.params.picture).toBe('');
+});
+
+it('a look kept by an older version gains the new settings', () => {
+  const doc = createDoc('instant');
+  const frame = doc.layers.find((l) => l.effect === 'frame')!;
+  delete (frame.params as Record<string, unknown>).style;
+  expect(readLook({ app: 'imagecore', version: 1, ...toLook(doc, 'x') }).layers.find((l) => l.effect === 'frame')!.params.style).toBe(0);
 });
