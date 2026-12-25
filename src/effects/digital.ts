@@ -1,0 +1,128 @@
+import type { EffectDef } from '../engine/types';
+import { amount, range, seed } from './define';
+
+export const sensorNoise: EffectDef = {
+  id: 'sensorNoise', name: 'Sensor noise', group: 'Digital',
+  params: [
+    amount('luma', 'Brightness noise', 0.3),
+    amount('chroma', 'Color noise', 0.4),
+    range('size', 'Size', 0.0012, 0.0006, 0.006, 1000, 1),
+    amount('shadows', 'Mostly in shadows', 0.7),
+    seed(6),
+  ],
+  shader: `
+uniform float u_luma, u_chroma, u_size, u_shadows, u_seed;
+vec3 effect(vec2 uv, vec3 c) {
+  vec2 p = sq(uv) / u_size;
+  float seen = min(1.0, u_size / px());
+  vec3 fine = hash3(ivec2(floor(p)), u_seed) + hash3(ivec2(floor(p)), u_seed + 1.0) - 1.0;
+  vec3 blot = noise3(p / 4.0, u_seed + 2.0) - 0.5;
+  blot -= luma(blot);
+  vec3 e = toS(c);
+  float r = mix(1.0, pow(1.0 - clamp(luma(e), 0.0, 1.0), 1.7), u_shadows);
+  e += fine.g * u_luma * 0.28 * r * seen;
+  e += (blot * 0.7 + (fine - fine.g) * 0.12 * seen) * u_chroma * 0.45 * r;
+  return toL(e);
+}`,
+};
+
+export const sharpen: EffectDef = {
+  id: 'sharpen', name: 'Oversharpen', group: 'Digital',
+  params: [
+    amount('amount', 'Amount', 0.5),
+    range('radius', 'Width', 0.0015, 0.0005, 0.005, 1000, 1),
+  ],
+  reach: (p) => Number(p.radius),
+  shader: `
+uniform float u_amount, u_radius;
+vec3 effect(vec2 uv, vec3 c) {
+  vec2 k = u_radius * min(uRes.x, uRes.y) / uRes;
+  vec3 b = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.7853982;
+    b += toS(src(clamp(uv + vec2(cos(a), sin(a)) * k, 0.0, 1.0)));
+  }
+  vec3 e = toS(c);
+  float d = luma(e - b / 8.0);
+  return toL(clamp(e + clamp(d, -0.2, 0.2) * u_amount * 2.5, 0.0, 1.0));
+}`,
+};
+
+const TO_YCC = `
+vec4 frag(vec2 uv) {
+  ivec2 p = ivec2(gl_FragCoord.xy), q = (p / 2) * 2, top = textureSize(uTex, 0) - 1;
+  vec3 e = toS(min(texelFetch(uTex, p, 0).rgb, 1.0)), a = vec3(0.0);
+  for (int i = 0; i < 4; i++) a += toS(min(texelFetch(uTex, min(q + ivec2(i & 1, i >> 1), top), 0).rgb, 1.0)) * 0.25;
+  return vec4(dot(e, vec3(0.299, 0.587, 0.114)) - 0.5,
+    dot(a, vec3(-0.1687, -0.3313, 0.5)), dot(a, vec3(0.5, -0.4187, -0.0813)), 1.0);
+}`;
+
+/** One direction of an 8x8 cosine transform, the same one JPEG uses. */
+const DCT = `uniform float uVertical, uInverse, uQuant;
+const int Q[64] = int[64](16,11,10,16,24,40,51,61,12,12,14,19,26,58,60,55,14,13,16,24,40,57,69,56,14,17,22,29,51,87,80,62,
+  18,22,37,56,68,109,103,77,24,35,55,64,81,104,113,92,49,64,78,87,103,121,120,101,72,92,95,98,112,100,103,99);
+float basis(int k, int n) {
+  return (k == 0 ? 0.35355339 : 0.5) * cos((2.0 * float(n) + 1.0) * float(k) * 0.19634954);
+}
+vec4 frag(vec2 uv) {
+  ivec2 p = ivec2(gl_FragCoord.xy), b = (p / 8) * 8, o = p - b, top = textureSize(uTex, 0) - 1;
+  vec3 s = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    ivec2 at = uVertical > 0.5 ? ivec2(p.x, b.y + i) : ivec2(b.x + i, p.y);
+    int here = uVertical > 0.5 ? o.y : o.x;
+    s += texelFetch(uTex, min(at, top), 0).rgb * (uInverse > 0.5 ? basis(i, here) : basis(here, i));
+  }
+  if (uQuant > 0.0) {
+    float q = float(Q[o.y * 8 + o.x]) / 255.0 * uQuant;
+    float r = float(o.x + o.y == 0 ? 17 : min(99, 18 + 14 * (o.x + o.y))) / 255.0 * uQuant;
+    s = vec3(round(s.x / q) * q, round(s.yz / r) * r);
+  }
+  return vec4(s, 1.0);
+}`;
+
+const FROM_YCC = `
+vec4 frag(vec2 uv) {
+  vec3 y = texture(uTex, uv).rgb; y.x += 0.5;
+  return vec4(toL(clamp(vec3(y.x + 1.402 * y.z, y.x - 0.34414 * y.y - 0.71414 * y.z, y.x + 1.772 * y.y), 0.0, 1.0)), 1.0);
+}`;
+
+export const compress: EffectDef = {
+  id: 'compress', name: 'Low-res JPEG', group: 'Digital',
+  params: [
+    range('size', 'Resolution', 960, 96, 1600),
+    amount('damage', 'Compression', 0.4),
+    amount('pixels', 'Hard pixels', 0),
+  ],
+  aux(input, p, t) {
+    const k = Math.min(1, Number(p.size) / Math.max(t.w, t.h));
+    // Whole blocks only: a cut-off block would lose part of its picture.
+    const blocks = (n: number) => Math.max(8, Math.round((n * k) / 8) * 8);
+    const small = t.shrink(input, blocks(t.w), blocks(t.h));
+    // The transform needs negative numbers; without float targets only the resolution drops.
+    if (!t.float || Number(p.damage) <= 0) return [small];
+    const { w, h } = small;
+    const steps: Array<[string, Record<string, number>]> = [
+      [TO_YCC, {}],
+      [DCT, { uVertical: 0, uInverse: 0, uQuant: 0 }],
+      [DCT, { uVertical: 1, uInverse: 0, uQuant: 0.1 + Number(p.damage) ** 2 * 6 }],
+      [DCT, { uVertical: 1, uInverse: 1, uQuant: 0 }],
+      [DCT, { uVertical: 0, uInverse: 1, uQuant: 0 }],
+      [FROM_YCC, {}],
+    ];
+    let current = small;
+    for (const [body, uniforms] of steps) {
+      const next = t.pass(body, { uTex: current, ...uniforms }, w, h);
+      t.release(current);
+      current = next;
+    }
+    return [current];
+  },
+  shader: `
+uniform float u_pixels;
+vec3 effect(vec2 uv, vec3 c) {
+  vec2 s = vec2(textureSize(uAux0, 0)), p = uv * s - 0.5, i = floor(p), f = p - i;
+  float k = mix(1.0, 24.0, u_pixels);
+  f = clamp((f - 0.5) * k + 0.5, 0.0, 1.0);
+  return texture(uAux0, (i + 0.5 + f) / s).rgb;
+}`,
+};

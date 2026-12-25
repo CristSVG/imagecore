@@ -1,0 +1,40 @@
+# Imagecore
+
+A photo editor built around "cores": ethereal and nostalgic looks made from real optics, film, tape and sensor effects that you can take apart and adjust. No AI, no accounts, no server. Photos never leave your browser.
+
+Live at https://cristsvg.github.io/imagecore/. See [PLAN.md](PLAN.md) for what is coming.
+
+## Develop
+
+Needs Node 22 or newer.
+
+```bash
+npm install
+npm run dev
+```
+
+| Command | Does |
+|---|---|
+| `npm run check` | Type checks |
+| `npm test` | Unit tests |
+| `npm run test:browser` | Engine and app tests in Chromium (run `npx playwright install chromium` once) |
+| `npm run build` | Builds the site into `dist/` |
+
+## Add a core
+
+Create one file in `src/cores/` listing the effects, their settings, and the sliders that drive them, then add it to `src/cores/index.ts`. `npm test` checks that every setting exists and is in range.
+
+## Add an effect
+
+Describe its settings and shader in `src/effects/` and add it to `src/effects/index.ts`. The controls are generated from the settings. Two rules keep exports identical to the preview:
+
+- Measure sizes as fractions of the picture, never in pixels.
+- If the shader reads other pixels, declare how far in `reach`. For wide blurs, build a helper texture in `aux` instead.
+
+## Deploy
+
+Every push to `main` is tested and published by GitHub Actions. This needs one setting, once: **Settings > Pages > Source: GitHub Actions**.
+
+## Credits
+
+Sample photo: Chelsea the cat by Stefan van der Walt, CC0, from scikit-image. Fonts: Instrument Sans, Italiana, Lilita One, Michroma and VT323, under the SIL Open Font License.

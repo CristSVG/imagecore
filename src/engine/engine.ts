@@ -1,0 +1,371 @@
+import { effects } from '../effects';
+import { COMPOSITE, COPY, effectShader, GAUSS, HALVE, passShader, VERTEX } from './glsl';
+import { planTiles, type Rect } from './tiles';
+import type { AuxTools, EffectDef, Layer, Tex, Uniforms, UniformValue } from './types';
+
+type Program = { program: WebGLProgram; locations: Map<string, WebGLUniformLocation | null> };
+export type View = { intensity: number; split: number };
+/** Where a texture sits in the whole image, whose size is `full`. */
+type Region = { rect: Rect; full: { w: number; h: number } };
+
+const WHOLE = [0, 0, 1, 1] as const;
+const POOL_LIMIT = 12;
+
+const isTex = (v: UniformValue): v is Tex => typeof v === 'object' && 'tex' in v;
+const hexToRgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+export class Engine {
+  readonly gl: WebGL2RenderingContext;
+  readonly maxTexture: number;
+  private readonly float: boolean;
+  private programs = new Map<string, Program>();
+  private pool: Tex[] = [];
+  private source: Tex | null = null;
+  private result: Tex | null = null;
+  private keys: string[] = [];
+  /** The picture as it enters the layer being edited, so a drag skips the layers before it. */
+  private checkpoint: { count: number; tex: Tex } | null = null;
+
+  constructor(readonly canvas: HTMLCanvasElement) {
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('WebGL2 is not available');
+    this.gl = gl;
+    this.float = !!(gl.getExtension('EXT_color_buffer_float') ?? gl.getExtension('EXT_color_buffer_half_float'));
+    this.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    gl.bindVertexArray(gl.createVertexArray());
+  }
+
+  setSource(image: HTMLCanvasElement) {
+    this.clearCache();
+    if (this.source) this.destroy(this.source);
+    this.pool.forEach((t) => this.destroy(t));
+    this.pool = [];
+    this.source = this.uploadTexture(image);
+    this.canvas.width = image.width;
+    this.canvas.height = image.height;
+  }
+
+  render(layers: Layer[], view: View) {
+    if (!this.source) return;
+    const active = visible(layers);
+    const keys = active.map((l) => JSON.stringify(l));
+    let same = 0;
+    while (same < keys.length && same < this.keys.length && keys[same] === this.keys[same]) same++;
+
+    if (!this.result || same < keys.length || keys.length !== this.keys.length) {
+      if (this.checkpoint && this.checkpoint.count > same) this.dropCheckpoint();
+      const { w, h } = this.source;
+      const region = { rect: { x: 0, y: 0, w, h }, full: { w, h } };
+      let current = this.checkpoint?.tex ?? this.source;
+      for (let i = this.checkpoint?.count ?? 0; i < active.length; i++) {
+        if (i === same && i > 0 && this.checkpoint?.tex !== current) {
+          this.dropCheckpoint();
+          this.checkpoint = { count: i, tex: current };
+        }
+        const def = effects[active[i].effect];
+        const aux = this.buildAux(def, active[i], current);
+        const next = this.runLayer(def, active[i], current, aux, region);
+        this.release(...aux);
+        if (current !== this.source && current !== this.checkpoint?.tex) this.release(current);
+        current = next;
+      }
+      if (this.result && this.result !== this.source && this.result !== this.checkpoint?.tex) this.release(this.result);
+      this.result = current;
+      this.keys = keys;
+    }
+    this.composite(this.source, this.result, view, null, this.canvas.width, this.canvas.height);
+  }
+
+  /** Renders at full size, tile by tile. `image` must already be w by h pixels. */
+  async export(
+    image: CanvasImageSource, w: number, h: number, layers: Layer[], intensity: number,
+    options: { tile?: number; onProgress?: (done: number) => void } = {},
+  ): Promise<HTMLCanvasElement> {
+    if (!this.source) throw new Error('No picture is open');
+    const active = visible(layers);
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d');
+    if (!ctx) throw new Error('Canvas too large');
+
+    const auxes: Tex[][] = [];
+    try {
+      const { w: pw, h: ph } = this.source;
+      const whole = { rect: { x: 0, y: 0, w: pw, h: ph }, full: { w: pw, h: ph } };
+      let current = this.source;
+      for (const layer of active) {
+        const def = effects[layer.effect];
+        const aux = this.buildAux(def, layer, current);
+        auxes.push(aux);
+        const next = this.runLayer(def, layer, current, aux, whole);
+        if (current !== this.source) this.release(current);
+        current = next;
+      }
+      if (current !== this.source) this.release(current);
+
+      const reach = active.reduce((sum, l) => sum + (effects[l.effect].reach?.(l.params) ?? 0), 0);
+      const margin = Math.ceil(reach * Math.max(w, h)) + 2 * active.length;
+      const size = Math.max(256, Math.min(options.tile ?? 2048, this.maxTexture - 2 * margin));
+      const tiles = planTiles(w, h, size, margin);
+      const scratch = document.createElement('canvas');
+      const sctx = scratch.getContext('2d')!;
+
+      for (const [n, { inner, outer }] of tiles.entries()) {
+        scratch.width = outer.w;
+        scratch.height = outer.h;
+        sctx.fillStyle = '#fff';
+        sctx.fillRect(0, 0, outer.w, outer.h);
+        sctx.drawImage(image, outer.x, outer.y, outer.w, outer.h, 0, 0, outer.w, outer.h);
+        const original = this.uploadTexture(scratch);
+        const region = { rect: outer, full: { w, h } };
+        let tile = original;
+        active.forEach((layer, i) => {
+          const next = this.runLayer(effects[layer.effect], layer, tile, auxes[i], region);
+          if (tile !== original) this.release(tile);
+          tile = next;
+        });
+        const pixels = this.readComposite(original, tile, intensity, region, inner);
+        ctx.putImageData(pixels, inner.x, inner.y);
+        if (tile !== original) this.release(tile);
+        this.destroy(original);
+        options.onProgress?.((n + 1) / tiles.length);
+        await new Promise((r) => setTimeout(r));
+      }
+      return out;
+    } finally {
+      auxes.forEach((a) => this.release(...a));
+    }
+  }
+
+  /** Renders another small picture without disturbing the open one. */
+  thumbnail(image: HTMLCanvasElement, layers: Layer[]): ImageData {
+    const source = this.uploadTexture(image);
+    const rect = { x: 0, y: 0, w: image.width, h: image.height };
+    const region = { rect, full: { w: rect.w, h: rect.h } };
+    let current = source;
+    for (const layer of visible(layers)) {
+      const def = effects[layer.effect];
+      const aux = this.buildAux(def, layer, current);
+      const next = this.runLayer(def, layer, current, aux, region);
+      this.release(...aux);
+      if (current !== source) this.release(current);
+      current = next;
+    }
+    const pixels = this.readComposite(source, current, 1, region, rect);
+    if (current !== source) this.release(current);
+    this.destroy(source);
+    return pixels;
+  }
+
+  /** Call when something outside the layers changed, such as a font finishing loading. */
+  invalidate() {
+    this.clearCache();
+  }
+
+  private clearCache() {
+    if (this.result && this.result !== this.source && this.result !== this.checkpoint?.tex) this.release(this.result);
+    this.result = null;
+    this.keys = [];
+    this.dropCheckpoint();
+  }
+
+  private dropCheckpoint() {
+    if (this.checkpoint && this.checkpoint.tex !== this.result) this.release(this.checkpoint.tex);
+    this.checkpoint = null;
+  }
+
+  private buildAux(def: EffectDef, layer: Layer, input: Tex): Tex[] {
+    return def.aux?.(input, layer.params, this.tools(input)) ?? [];
+  }
+
+  private runLayer(def: EffectDef, layer: Layer, input: Tex, aux: Tex[], region: Region): Tex {
+    const uniforms: Uniforms = {
+      uTex: input,
+      uTile: tileUniform(region),
+      uRes: [region.full.w, region.full.h],
+      uOrigin: [region.rect.x, region.rect.y],
+      uOpacity: layer.opacity,
+    };
+    aux.forEach((t, i) => (uniforms[`uAux${i}`] = t));
+    for (const p of def.params) {
+      const v = layer.params[p.key];
+      if (p.type === 'text') continue;
+      uniforms[`u_${p.key}`] = p.type === 'color' ? hexToRgb(String(v)) : Number(v);
+    }
+    const out = this.acquire(input.w, input.h);
+    this.draw(effectShader(def.shader), uniforms, out);
+    return out;
+  }
+
+  private composite(orig: Tex, tex: Tex, view: View, into: Tex | null, w: number, h: number, region?: Region, inner?: Rect) {
+    const full = region?.full ?? { w, h };
+    this.draw(passShader(COMPOSITE), {
+      uTex: tex,
+      uOrig: orig,
+      uTile: region ? tileUniform(region) : WHOLE,
+      uView: inner ? [inner.x / full.w, inner.y / full.h, inner.w / full.w, inner.h / full.h] : WHOLE,
+      uRes: [full.w, full.h],
+      uIntensity: view.intensity,
+      uSplit: view.split,
+    }, into, w, h);
+  }
+
+  private readComposite(orig: Tex, tex: Tex, intensity: number, region: Region, inner: Rect): ImageData {
+    const { gl } = this;
+    const target = this.createTexture(inner.w, inner.h, gl.RGBA8);
+    this.composite(orig, tex, { intensity, split: 0 }, target, inner.w, inner.h, region, inner);
+    const image = new ImageData(inner.w, inner.h);
+    const bytes = new Uint8Array(image.data.buffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    gl.readPixels(0, 0, inner.w, inner.h, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+    this.destroy(target);
+    return image;
+  }
+
+  private tools(input: Tex): AuxTools {
+    const pass: AuxTools['pass'] = (body, inputs, w, h) => {
+      const out = this.acquire(Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+      this.draw(passShader(body), { uTile: WHOLE, uRes: [out.w, out.h], ...inputs }, out);
+      return out;
+    };
+    const shrink: AuxTools['shrink'] = (tex, w, h) => {
+      let current = tex;
+      while (current.w / 2 >= w && current.h / 2 >= h) {
+        const next = pass(HALVE, { uTex: current }, current.w / 2, current.h / 2);
+        if (current !== tex) this.release(current);
+        current = next;
+      }
+      const out = pass(COPY, { uTex: current }, w, h);
+      if (current !== tex) this.release(current);
+      return out;
+    };
+    const blur: AuxTools['blur'] = (tex, sigma) => {
+      // Work at a size where the blur spans about five pixels: same result, constant cost.
+      const target = sigma * Math.min(input.w, input.h);
+      const k = Math.min(1, 5 / Math.max(target, 0.01));
+      const w = Math.max(4, Math.round(input.w * k));
+      const h = Math.max(4, Math.round(input.h * k));
+      const small = shrink(tex, w, h);
+      const uSigma = Math.max(0.3, sigma * Math.min(w, h));
+      const across = pass(GAUSS, { uTex: small, uDir: [1 / w, 0], uSigma }, w, h);
+      const out = pass(GAUSS, { uTex: across, uDir: [0, 1 / h], uSigma }, w, h);
+      this.release(small, across);
+      return out;
+    };
+    return {
+      w: input.w, h: input.h, float: this.float, pass, blur, shrink,
+      upload: (canvas) => this.uploadTexture(canvas, true),
+      release: (...t) => this.release(...t),
+    };
+  }
+
+  private draw(fragment: string, uniforms: Uniforms, target: Tex | null, w = target!.w, h = target!.h) {
+    const { gl } = this;
+    const p = this.program(fragment);
+    gl.useProgram(p.program);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target?.fbo ?? null);
+    gl.viewport(0, 0, w, h);
+    gl.uniform1f(this.location(p, 'uFlip'), target ? 1 : -1);
+    let unit = 0;
+    for (const [name, value] of Object.entries(uniforms)) {
+      const at = this.location(p, name);
+      if (!at) continue;
+      if (typeof value === 'number') gl.uniform1f(at, value);
+      else if (isTex(value)) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, value.tex);
+        gl.uniform1i(at, unit++);
+      } else if (value.length === 2) gl.uniform2fv(at, value);
+      else if (value.length === 3) gl.uniform3fv(at, value);
+      else gl.uniform4fv(at, value);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  private program(fragment: string): Program {
+    const known = this.programs.get(fragment);
+    if (known) return known;
+    const { gl } = this;
+    const program = gl.createProgram();
+    for (const [type, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragment]] as const) {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, text);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+        throw new Error(`Shader failed to compile: ${gl.getShaderInfoLog(shader)}`);
+      }
+      gl.attachShader(program, shader);
+      gl.deleteShader(shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+      throw new Error(`Shader failed to link: ${gl.getProgramInfoLog(program)}`);
+    }
+    const entry = { program, locations: new Map() };
+    this.programs.set(fragment, entry);
+    return entry;
+  }
+
+  private location(p: Program, name: string) {
+    if (!p.locations.has(name)) p.locations.set(name, this.gl.getUniformLocation(p.program, name));
+    return p.locations.get(name)!;
+  }
+
+  private acquire(w: number, h: number): Tex {
+    const i = this.pool.findIndex((t) => t.w === w && t.h === h);
+    if (i >= 0) return this.pool.splice(i, 1)[0];
+    const { gl } = this;
+    // The sRGB fallback decodes and encodes in hardware, so shaders see linear light either way.
+    return this.float
+      ? this.createTexture(w, h, gl.RGBA16F)
+      : this.createTexture(w, h, gl.SRGB8_ALPHA8);
+  }
+
+  private release(...textures: Tex[]) {
+    for (const t of textures) {
+      if (!t.fbo) { this.destroy(t); continue; }
+      this.pool.push(t);
+      if (this.pool.length > POOL_LIMIT) this.destroy(this.pool.shift()!);
+    }
+  }
+
+  private destroy(t: Tex) {
+    this.gl.deleteTexture(t.tex);
+    if (t.fbo) this.gl.deleteFramebuffer(t.fbo);
+  }
+
+  private createTexture(w: number, h: number, internal: number): Tex {
+    const { gl } = this;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, internal, w, h);
+    this.setSampling(gl.LINEAR);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return { tex, fbo, w, h };
+  }
+
+  private uploadTexture(image: HTMLCanvasElement, mipmaps = false): Tex {
+    const { gl } = this;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    if (mipmaps) gl.generateMipmap(gl.TEXTURE_2D);
+    this.setSampling(mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    return { tex, fbo: null, w: image.width, h: image.height };
+  }
+
+  private setSampling(min: number) {
+    const { gl } = this;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, min);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+}
+
+const visible = (layers: Layer[]) => layers.filter((l) => l.on && l.opacity > 0);
+
+const tileUniform = ({ rect, full }: Region) => [rect.x / full.w, rect.y / full.h, rect.w / full.w, rect.h / full.h];

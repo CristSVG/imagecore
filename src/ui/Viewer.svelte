@@ -1,0 +1,177 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import type { Editor } from './editor.svelte';
+
+  let { editor, dragging, onopen }: { editor: Editor; dragging: boolean; onopen: () => void } = $props();
+
+  let canvas: HTMLCanvasElement;
+  let boxW = $state(0);
+  let boxH = $state(0);
+  let zoom = $state(1);
+  let pan = $state({ x: 0, y: 0 });
+
+  onMount(() => editor.attach(canvas));
+
+  /** On a narrow screen the tools get their own strip under the photo instead of covering it. */
+  const strip = $derived(boxW < 600 ? 52 : 0);
+  const fit = $derived(editor.size.w ? Math.min((boxW - 32) / editor.size.w, (boxH - 32 - strip) / editor.size.h, 1.5) : 1);
+  const w = $derived(Math.max(0, editor.size.w * fit * zoom));
+  const h = $derived(Math.max(0, editor.size.h * fit * zoom));
+
+  $effect(() => {
+    void editor.photo;
+    zoom = 1;
+    pan = { x: 0, y: 0 };
+  });
+
+  function limitPan(x: number, y: number) {
+    const mx = Math.max(0, (w - boxW) / 2 + 32);
+    const my = Math.max(0, (h - boxH) / 2 + 32);
+    pan = zoom <= 1 ? { x: 0, y: 0 } : { x: Math.min(mx, Math.max(-mx, x)), y: Math.min(my, Math.max(-my, y)) };
+  }
+
+  /** Zooms while keeping the point under (cx, cy) still. */
+  function zoomAt(next: number, cx = boxW / 2, cy = (boxH - strip) / 2) {
+    next = Math.min(8, Math.max(1, next));
+    const k = next / zoom;
+    const dx = cx - boxW / 2, dy = cy - (boxH - strip) / 2;
+    zoom = next;
+    limitPan(dx - (dx - pan.x) * k, dy - (dy - pan.y) * k);
+  }
+
+  let area: HTMLElement;
+  const pointers = new Map<number, { x: number; y: number }>();
+  const local = (e: PointerEvent | WheelEvent) => {
+    const r = area.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  function onpointerdown(e: PointerEvent) {
+    if (!editor.photo || (e.target as Element).closest('button, [role=slider]')) return;
+    area.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, local(e));
+  }
+  function onpointermove(e: PointerEvent) {
+    const before = pointers.get(e.pointerId);
+    if (!before) return;
+    const now = local(e);
+    const other = [...pointers].find(([id]) => id !== e.pointerId)?.[1];
+    if (other) {
+      const from = Math.hypot(before.x - other.x, before.y - other.y);
+      const to = Math.hypot(now.x - other.x, now.y - other.y);
+      zoomAt(zoom * (to / Math.max(from, 1)), (now.x + other.x) / 2, (now.y + other.y) / 2);
+    } else limitPan(pan.x + now.x - before.x, pan.y + now.y - before.y);
+    pointers.set(e.pointerId, now);
+  }
+  const endPointer = (e: PointerEvent) => pointers.delete(e.pointerId);
+
+  /** Svelte's wheel handlers are passive; zooming must stop the page from scrolling. */
+  function wheel(node: HTMLElement) {
+    const handler = (e: WheelEvent) => {
+      if (!editor.photo) return;
+      e.preventDefault();
+      const p = local(e);
+      zoomAt(zoom * Math.exp(-e.deltaY * 0.0022), p.x, p.y);
+    };
+    node.addEventListener('wheel', handler, { passive: false });
+    return () => node.removeEventListener('wheel', handler);
+  }
+
+  let splitting = false;
+  const moveSplit = (value: number) => (editor.split = Math.min(1, Math.max(0, value)));
+  function dragSplit(e: PointerEvent) {
+    if (!splitting) return;
+    const r = canvas.getBoundingClientRect();
+    moveSplit((e.clientX - r.left) / r.width);
+  }
+  function splitKey(e: KeyboardEvent) {
+    const step = { ArrowLeft: -0.02, ArrowDown: -0.02, ArrowRight: 0.02, ArrowUp: 0.02 }[e.key];
+    if (step === undefined) return;
+    e.preventDefault();
+    moveSplit(editor.split + step);
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<main
+  bind:this={area} bind:clientWidth={boxW} bind:clientHeight={boxH} {@attach wheel}
+  class={{ dragging, zoomed: zoom > 1 }}
+  {onpointerdown} {onpointermove} onpointerup={endPointer} onpointercancel={endPointer}
+>
+  <div class="stage" hidden={!editor.photo} style="width:{w}px; height:{h}px; transform:translate(calc(-50% + {pan.x}px), calc(-50% + {pan.y - strip / 2}px))">
+    <canvas bind:this={canvas}>{editor.comparing ? 'Original photo' : 'Edited photo'}</canvas>
+    {#if editor.splitOn && !editor.comparing}
+      <div
+        class="divider" role="slider" tabindex="0" aria-label="Split position, original on the left"
+        aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(editor.split * 100)}
+        style="left:{editor.split * 100}%"
+        onpointerdown={(e) => { splitting = true; e.currentTarget.setPointerCapture(e.pointerId); }}
+        onpointermove={dragSplit} onpointerup={() => (splitting = false)} onpointercancel={() => (splitting = false)}
+        onkeydown={splitKey}
+      ></div>
+    {/if}
+  </div>
+
+  {#if editor.unsupported}
+    <div class="intro">
+      <h2>This browser cannot run Imagecore</h2>
+      <p>It needs WebGL2. Update your browser, or turn on graphics acceleration in its settings and reload.</p>
+    </div>
+  {:else if !editor.photo}
+    <div class="intro">
+      <h2>Start with a photo</h2>
+      <p>Open, paste or drop one, pick a core, then change as much of it as you like. Photos stay on your device.</p>
+      <div class="actions">
+        <button class="button primary" onclick={onopen} disabled={editor.opening}>{editor.opening ? 'Opening' : 'Open a photo'}</button>
+        <button class="button outlined" onclick={() => editor.openSample()} disabled={editor.opening}>Try it on a cat</button>
+      </div>
+    </div>
+  {:else}
+    <div class="tools">
+      <button
+        class="button" aria-pressed={editor.comparing} title="Hold to see the original (hold C)"
+        onpointerdown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); editor.comparing = true; }}
+        onpointerup={() => (editor.comparing = false)} onpointercancel={() => (editor.comparing = false)}
+        onkeydown={(e) => (e.key === ' ' || e.key === 'Enter') && (editor.comparing = true)}
+        onkeyup={() => (editor.comparing = false)}
+        oncontextmenu={(e) => e.preventDefault()}
+      >Compare</button>
+      <button class="button" aria-pressed={editor.splitOn} title="Original and edit side by side (S)" onclick={() => (editor.splitOn = !editor.splitOn)}>Split</button>
+      {#if zoom > 1}<button class="button" onclick={() => zoomAt(1)}>Fit</button>{/if}
+      <button class="button icon" aria-label="Zoom in" disabled={zoom >= 8} onclick={() => zoomAt(zoom * 1.6)}>
+        <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 2v12M2 8h12" /></svg>
+      </button>
+    </div>
+  {/if}
+
+  <div class="message" role="status">
+    {#if editor.message}<p>{editor.message} <button class="button" onclick={() => (editor.message = '')}>Dismiss</button></p>{/if}
+  </div>
+</main>
+
+<style>
+  main { grid-area: viewer; position: relative; overflow: hidden; background: var(--card); touch-action: none; user-select: none; -webkit-user-select: none; }
+  main.dragging { box-shadow: inset 0 0 0 4px var(--lit); }
+  main.zoomed { cursor: grab; }
+  main.zoomed:active { cursor: grabbing; }
+  .stage { position: absolute; left: 50%; top: 50%; }
+  .stage[hidden] { display: none; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .divider { position: absolute; top: 0; bottom: 0; width: 44px; margin-left: -22px; cursor: ew-resize; touch-action: none; }
+  .divider::before { content: ''; position: absolute; inset: 0 21px; background: var(--lit); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35); }
+  .divider::after {
+    content: ''; position: absolute; left: 12px; top: 50%; width: 20px; height: 32px; margin-top: -16px;
+    border-radius: var(--radius); background: var(--lit); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+  }
+
+  .intro { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 max(24px, 9vw); color: var(--ink); }
+  .intro h2 { font-size: clamp(38px, 8vw, 104px); font-weight: 600; font-stretch: 75%; line-height: 0.98; letter-spacing: -0.035em; color: var(--lit); max-width: 11ch; }
+  .intro p { margin: 20px 0 28px; font-size: 17px; max-width: 42ch; font-weight: 550; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .actions .button { min-height: 44px; padding: 0 20px; }
+  .actions .outlined:hover { background: var(--panel); }
+
+  .tools { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--panel); }
+  .message { position: absolute; left: 12px; right: 12px; top: 12px; display: grid; justify-items: center; pointer-events: none; }
+  .message p { pointer-events: auto; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 16px; background: var(--lit); border-radius: var(--radius); max-width: 640px; }
+</style>

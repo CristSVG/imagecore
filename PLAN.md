@@ -111,6 +111,7 @@ Each release is live and usable.
 - Project setup, tests, automatic deployment
 - Open by picker, drag or paste; preview; compare; undo; export
 - Engine with schema-driven controls
+- Live core thumbnails (brought forward from Release 2)
 - Four cores that each stress a different part of the engine: **Halo** (glow), **Disposable** (lens, film, text), **Camcorder** (analog signal), **Digicam** (digital artifacts)
 - Intensity, vibe sliders, and a stack panel with on/off and all parameters
 - Works on desktop and phone
@@ -120,7 +121,7 @@ Each release is live and usable.
 ### Release 2: the full set
 
 - Remaining 12 cores and their effects
-- Live thumbnails, Adapt, Surprise me
+- Adapt, Surprise me
 - Crop and rotate
 
 ### Release 3: deep customization
@@ -139,7 +140,7 @@ Each release is live and usable.
 ## 7. Testing
 
 - **Unit:** recipe validation, migrations, undo, share-link round trip.
-- **Image:** render test charts and fixed photos in headless Chromium and compare with approved results, with tolerance for GPU differences.
+- **Image:** render test charts and fixed photos in headless Chromium and compare with approved results, with tolerance for GPU differences. (Not yet in Release 1, which covers export parity and the main editing steps.)
 - **Export parity:** a tiled export must match a single-pass export, and a downscaled export must match the preview.
 - **By eye:** each core is reviewed on the same set: dark, bright, portrait across a range of skin tones, landscape, indoor and low quality. Software rendering in CI cannot measure speed, so performance needs checking on real devices.
 
