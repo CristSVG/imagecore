@@ -121,8 +121,8 @@ test('a saved look can be changed and deleted', async ({ page }) => {
   expect(kept).toBe(0);
 });
 
-test('a shared link brings the same picture to a new visitor', async ({ page, browser }) => {
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+test('a shared link brings the same picture to a new visitor', async ({ page, browser, browserName }) => {
+  if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await openSample(page);
   await button(page, 'Aero').click();
@@ -133,7 +133,12 @@ test('a shared link brings the same picture to a new visitor', async ({ page, br
   await page.getByLabel('Name').fill('Big bubbles');
   await button(page, 'Copy link').click();
   await expect(page.getByText('Link copied.')).toBeVisible();
-  const link = await page.evaluate(() => navigator.clipboard.readText());
+  await button(page, 'Close').click();
+  // Pasted for real: only Chromium lets a test read the clipboard directly.
+  await page.evaluate(() => document.body.appendChild(document.createElement('textarea')).focus());
+  await page.keyboard.press('ControlOrMeta+V');
+  await expect(page.locator('textarea')).toHaveValue(/#look=/);
+  const link = await page.locator('textarea').inputValue();
 
   const visitor = await (await browser.newContext()).newPage();
   await visitor.goto(link);
@@ -241,4 +246,26 @@ test('one look on many photos comes back as a ZIP, naming the ones that failed',
   expect(text).toContain('a-halo.jpg');
   expect(text).toContain('a-halo-2.jpg');
   await expect(page.getByText('could not be opened or exported: broken.jpg.')).toBeVisible();
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  for (const core of ['Camcorder', 'Coquette']) {
+    test(`${core} fits, and every core gets its preview`, async ({ page }, info) => {
+      await page.goto('/');
+      const from = Date.now();
+      await openSample(page);
+      await button(page, core).tap();
+      const waiting = () => page.locator('nav .window canvas').evaluateAll((all) => all.filter((c) => (c as HTMLCanvasElement).width === 300).length);
+      await expect.poll(waiting, { timeout: 60_000 }).toBe(0);
+      const took = Date.now() - from;
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      const gpu = await page.evaluate(() => {
+        const gl = document.createElement('canvas').getContext('webgl2')!;
+        return `${gl.getParameter(gl.RENDERER)}, float ${!!gl.getExtension('EXT_color_buffer_float')}, half ${!!gl.getExtension('EXT_color_buffer_half_float')}`;
+      });
+      console.log(`${info.title}: ${took} ms on ${gpu}`);
+      await page.screenshot({ path: info.outputPath(`${core}.png`) });
+    });
+  }
 });

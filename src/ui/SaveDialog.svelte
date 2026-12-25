@@ -30,12 +30,14 @@
     dialog.close();
   });
   const copy = () => attempt(async () => {
-    const address = await editor.shareLink(name);
+    const address = editor.shareLink(name);
     try {
-      await navigator.clipboard.writeText(address);
+      // Safari only allows this as part of the click, so the link is promised now and filled in when ready.
+      const text = address.then((a) => new Blob([a], { type: 'text/plain' }));
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]);
       done = 'Link copied. Whoever opens it gets this look, ready for their own photo.';
     } catch {
-      link = address;
+      link = await address;
     }
   });
   const remove = () => attempt(async () => {
