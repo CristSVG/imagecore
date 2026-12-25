@@ -17,7 +17,7 @@ import { Engine, type MixIn } from '../engine/engine';
 import { findFrame, frameLayout } from '../engine/frame';
 import { fitWithin } from '../engine/tiles';
 import type { Layer, ParamValue } from '../engine/types';
-import { BlockedError, clear, discard, keep, loadAll, refreshed, type SavedEdit, type SavedLook, type SavedPhoto } from '../storage/library';
+import { BlockedError, clear, discard, fromStored, keep, loadAll, refreshed, toStored, type SavedEdit, type SavedLook, type SavedPhoto } from '../storage/library';
 import { zip } from '../storage/zip';
 import { lookFromFile, lookFromHash, lookToFile, lookToHash } from '../storage/share';
 
@@ -318,7 +318,7 @@ export class Editor {
 
       const used = new Set([...saved.map((s) => s.look), ...(edit ? [edit.doc] : [])].flatMap(picturesOf));
       for (const p of pictures) {
-        if (used.has(p.id)) await this.addPicture(p.id, p.name, p.blob);
+        if (used.has(p.id)) await this.addPicture(p.id, p.name, fromStored(p));
         else await discard('pictures', p.id);
       }
       this.renderThumbs();
@@ -340,7 +340,7 @@ export class Editor {
   async resume() {
     if (!this.last) return;
     const { photo, doc } = this.last;
-    await this.open(photo.blob, photo.name, this.doc.layers.length ? null : doc);
+    await this.open(fromStored(photo), photo.name, this.doc.layers.length ? null : doc);
   }
 
   async forget() {
@@ -355,7 +355,7 @@ export class Editor {
   private async keepPhoto(blob: Blob, name: string) {
     const token = (this.token = crypto.randomUUID());
     try {
-      await keep('session', { id: 'photo', token, name, blob });
+      await keep('session', { id: 'photo', token, name, ...await toStored(blob) });
       this.keepEdit();
     } catch {
       this.token = ''; // No room for it. Editing works as usual, it just is not kept.
@@ -393,7 +393,7 @@ export class Editor {
       const photo = await openPhoto(file, file.name);
       photo.image.close();
       const canvas = await this.addPicture(id, photo.name, file);
-      keep('pictures', { id, name: photo.name, blob: await encode(canvas, 'image/jpeg', 0.92) }).catch(() => {});
+      keep('pictures', { id, name: photo.name, ...await toStored(await encode(canvas, 'image/jpeg', 0.92)) }).catch(() => {});
       return id;
     } catch (e) {
       this.message = e instanceof PhotoError ? e.message : 'That photo could not be opened.';

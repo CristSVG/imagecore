@@ -4,9 +4,14 @@ import type { Lut } from '../effects/lut';
 
 /** What the user keeps, in this browser only. */
 export type SavedLook = { id: string; saved: number; look: Look };
-export type SavedPicture = { id: string; name: string; blob: Blob };
+/** A file as plain bytes: Safari will not store the file itself in a private window. */
+export type Stored = { bytes: ArrayBuffer; type: string } | { /** Kept by an earlier version. */ blob: Blob };
+export const toStored = async (blob: Blob): Promise<Stored> => ({ bytes: await blob.arrayBuffer(), type: blob.type });
+export const fromStored = (item: Stored) => ('blob' in item ? item.blob : new Blob([item.bytes], { type: item.type }));
+
+export type SavedPicture = { id: string; name: string } & Stored;
 /** The photo being edited and the edit itself, stored apart so an edit does not rewrite the photo. */
-export type SavedPhoto = { id: 'photo'; token: string; name: string; blob: Blob };
+export type SavedPhoto = { id: 'photo'; token: string; name: string } & Stored;
 export type SavedEdit = { id: 'edit'; token: string; doc: Doc };
 type Stores = { looks: SavedLook; luts: Lut; pictures: SavedPicture; session: SavedPhoto | SavedEdit };
 

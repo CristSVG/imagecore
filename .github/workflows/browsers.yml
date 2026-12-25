@@ -1,6 +1,7 @@
 name: Other browsers
 
 # Runs beside publishing without holding it up. WebKit is the engine in Safari.
+# On a Mac, because Firefox has no WebGL2 on GitHub's Linux machines.
 on:
   push:
     branches: [main, 'claude/**']
@@ -16,7 +17,7 @@ concurrency:
 jobs:
   test:
     name: ${{ matrix.browser }} (${{ matrix.part }})
-    runs-on: ${{ matrix.browser == 'webkit' && 'macos-latest' || 'ubuntu-latest' }}
+    runs-on: macos-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false

@@ -46,4 +46,4 @@ Every push to `main` is tested and published by GitHub Actions. This needs one s
 
 ## Credits
 
-Sample photo: Chelsea the cat by Stefan van der Walt, CC0, from scikit-image. Fonts come from Fontsource under the SIL Open Font License, except Rock Salt and Special Elite, which are under the Apache License 2.0.
+Sample photo: Chelsea the cat by Stefan van der Walt, CC0, from scikit-image. The start screen's background is the same photo in strips, each in a different core. Fonts come from Fontsource under the SIL Open Font License, except Rock Salt and Special Elite, which are under the Apache License 2.0.

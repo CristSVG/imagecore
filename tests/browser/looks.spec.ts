@@ -96,6 +96,8 @@ test('a saved look can be changed and deleted', async ({ page }) => {
   await button(page, 'Save or share').click();
   await page.getByLabel('Name').fill('Summer tape');
   await button(page, 'Save look').click();
+  // It blocks the page behind it until the look is stored.
+  await expect(page.getByRole('dialog')).toBeHidden();
 
   await page.getByRole('spinbutton', { name: 'Intensity value' }).fill('40');
   await page.keyboard.press('Tab');

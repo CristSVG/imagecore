@@ -149,6 +149,14 @@
     <span class="ring" style="left:{cursor.x}px; top:{cursor.y}px; width:{ring}px; height:{ring}px"></span>
   {/if}
 
+  {#if !editor.photo}
+    <!-- The sample photo in strips, each in a different core. -->
+    <picture class="backdrop">
+      <source media="(max-aspect-ratio: 1/1)" srcset="./start-tall.webp" />
+      <img src="./start-wide.webp" alt="" draggable="false" />
+    </picture>
+  {/if}
+
   {#if editor.unsupported}
     <div class="intro">
       <h2>This browser cannot run Imagecore</h2>
@@ -208,13 +216,25 @@
     border-radius: var(--radius); background: var(--lit); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
   }
 
-  .intro { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 max(24px, 9vw); color: var(--ink); }
+  .intro { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 max(24px, 9vw); color: var(--lit); }
   .intro h2 { font-size: clamp(38px, 8vw, 104px); font-weight: 600; font-stretch: 75%; line-height: 0.98; letter-spacing: -0.035em; color: var(--lit); max-width: 11ch; }
   .intro p { margin: 20px 0 28px; font-size: 17px; max-width: 42ch; font-weight: 550; }
   .intro .kept { margin: 16px 0 0; font-size: 14px; }
+  /* On the picture the usual dark buttons would sink, so here white is the strong one. */
+  .intro .button { color: var(--lit); }
+  .intro .button:hover:not(:disabled) { background: rgb(255 255 255 / 0.18); }
+  .intro .outlined { border-color: var(--lit); }
+  .intro .primary, .intro .primary:hover:not(:disabled) { background: var(--lit); color: var(--ink); }
+  .intro .button:disabled { opacity: 0.6; }
+  .backdrop { position: absolute; inset: 0; background: #2b2b2b; }
+  .backdrop img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to right, rgb(12 12 12 / 0.8), rgb(12 12 12 / 0.72) max(40%, 580px), rgb(12 12 12 / 0) max(78%, 860px)); }
+  @media (max-aspect-ratio: 1/1) {
+    .intro { justify-content: flex-end; padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+    .backdrop::after { background: linear-gradient(to top, rgb(12 12 12 / 0.88), rgb(12 12 12 / 0.76) 45%, rgb(12 12 12 / 0) 75%); }
+  }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .actions .button { min-height: 44px; padding: 0 20px; }
-  .actions .outlined:hover { background: var(--panel); }
 
   .tools { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--panel); }
   .message { position: absolute; left: 12px; right: 12px; top: 12px; display: grid; justify-items: center; pointer-events: none; }

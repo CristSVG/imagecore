@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config';
 
 /** Writes a service worker that keeps the whole app for use without a connection. */
 function offline(): Plugin {
-  const extras = ['./', 'favicon.svg', 'sample.jpg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+  const extras = ['./', 'favicon.svg', 'sample.jpg', 'start-wide.webp', 'start-tall.webp', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
   return {
     name: 'offline', apply: 'build', enforce: 'post',
     generateBundle(_, bundle) {
