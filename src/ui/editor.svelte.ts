@@ -344,9 +344,10 @@ export class Editor {
   }
 
   async forget() {
-    this.last = null;
     try {
+      // Only then does it say so: a reload before this is done would bring the photo back.
       await clear('session');
+      this.last = null;
     } catch {
       this.message = 'This browser would not delete the photo. Clear this site\'s data in its settings instead.';
     }
@@ -355,10 +356,12 @@ export class Editor {
   private async keepPhoto(blob: Blob, name: string) {
     const token = (this.token = crypto.randomUUID());
     try {
-      await keep('session', { id: 'photo', token, name, ...await toStored(blob) });
+      const stored = await toStored(blob);
+      if (token !== this.token) return; // Another photo was opened meanwhile.
+      await keep('session', { id: 'photo', token, name, ...stored });
       this.keepEdit();
     } catch {
-      this.token = ''; // No room for it. Editing works as usual, it just is not kept.
+      if (token === this.token) this.token = ''; // No room for it. Editing works as usual, it just is not kept.
     }
   }
 

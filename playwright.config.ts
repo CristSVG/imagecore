@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test';
 const browserName = (process.env.TEST_BROWSER ?? 'chromium') as 'chromium' | 'firefox' | 'webkit';
 const launchOptions = {
   chromium: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
-  firefox: { firefoxUserPrefs: { 'webgl.force-enabled': true } },
+  firefox: { headless: !process.env.HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true } },
   webkit: {},
 }[browserName];
 

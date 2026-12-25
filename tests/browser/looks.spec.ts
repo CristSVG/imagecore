@@ -271,3 +271,32 @@ test.describe('on a phone', () => {
     });
   }
 });
+
+test('a photo is only called forgotten once it is, even when storage is slow', async ({ page }) => {
+  await page.goto('/');
+  await openSample(page);
+  await expect.poll(() => page.evaluate(() => new Promise<number>((done) => {
+    indexedDB.open('imagecore').onsuccess = (e) => {
+      const db = (e.target as IDBOpenDBRequest).result;
+      db.transaction('session').objectStore('session').count().onsuccess = (c) => { db.close(); done((c.target as IDBRequest<number>).result); };
+    };
+  }))).toBe(2);
+  await page.reload();
+  await expect(button(page, 'Forget it')).toBeVisible();
+  // Keeps the storage busy for a while, so the deletion has to wait its turn.
+  await page.evaluate(() => new Promise<void>((started) => {
+    indexedDB.open('imagecore').onsuccess = (e) => {
+      const store = (e.target as IDBOpenDBRequest).result.transaction('session', 'readwrite').objectStore('session');
+      const until = performance.now() + 1500;
+      const spin = () => { store.count().onsuccess = () => performance.now() < until && spin(); };
+      spin();
+      started();
+    };
+  }));
+  await button(page, 'Forget it').click();
+  await expect(button(page, 'Forget it')).toHaveCount(0);
+  await page.reload();
+  await expect(button(page, 'Try it on a cat')).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(button(page, 'Forget it')).toHaveCount(0);
+});
