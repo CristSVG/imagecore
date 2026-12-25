@@ -95,7 +95,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <main
   bind:this={area} bind:clientWidth={boxW} bind:clientHeight={boxH} {@attach wheel}
-  class={{ dragging, zoomed: zoom > 1 }}
+  inert={editor.cropping} class={{ dragging, zoomed: zoom > 1 }}
   {onpointerdown} {onpointermove} onpointerup={endPointer} onpointercancel={endPointer}
 >
   <div class="stage" hidden={!editor.photo} style="width:{w}px; height:{h}px; transform:translate(calc(-50% + {pan.x}px), calc(-50% + {pan.y - strip / 2}px))">

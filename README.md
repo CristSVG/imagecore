@@ -26,9 +26,10 @@ Create one file in `src/cores/` listing the effects, their settings, and the sli
 
 ## Add an effect
 
-Describe its settings and shader in `src/effects/` and add it to `src/effects/index.ts`. The controls are generated from the settings. Two rules keep exports identical to the preview:
+Describe its settings and shader in `src/effects/` and add it to `src/effects/index.ts`. The controls are generated from the settings. Three rules keep results consistent, and exports identical to the preview:
 
 - Measure sizes as fractions of the picture, never in pixels.
+- Mark text as `overlay`, so it stays solid when the intensity is lowered.
 - If the shader reads other pixels, declare how far in `reach`. For wide blurs, build a helper texture in `aux` instead.
 
 ## Deploy
@@ -37,4 +38,4 @@ Every push to `main` is tested and published by GitHub Actions. This needs one s
 
 ## Credits
 
-Sample photo: Chelsea the cat by Stefan van der Walt, CC0, from scikit-image. Fonts: Instrument Sans, Italiana, Lilita One, Michroma and VT323, under the SIL Open Font License.
+Sample photo: Chelsea the cat by Stefan van der Walt, CC0, from scikit-image. Fonts come from Fontsource under the SIL Open Font License, except Rock Salt and Special Elite, which are under the Apache License 2.0.

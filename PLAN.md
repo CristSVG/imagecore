@@ -106,7 +106,7 @@ src/
 
 Each release is live and usable.
 
-### Release 1: a real editor, live on Pages
+### Release 1: a real editor, live on Pages (done)
 
 - Project setup, tests, automatic deployment
 - Open by picker, drag or paste; preview; compare; undo; export
@@ -118,11 +118,12 @@ Each release is live and usable.
 
 *Done when:* a 12 MP photo opens, edits smoothly and exports matching its preview on the live URL.
 
-### Release 2: the full set
+### Release 2: the full set (done)
 
 - Remaining 12 cores and their effects
 - Adapt, Surprise me
-- Crop and rotate
+- Crop, rotate, straighten and mirror
+- Intensity fades the look only: text and frames stay solid
 
 ### Release 3: deep customization
 

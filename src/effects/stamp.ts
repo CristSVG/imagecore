@@ -61,7 +61,7 @@ function drawFont(value: string, font: string, outline: boolean): HTMLCanvasElem
 }
 
 export const stamp: EffectDef = {
-  id: 'stamp', name: 'Date stamp', group: 'Finish',
+  id: 'stamp', name: 'Date stamp', group: 'Finish', overlay: true,
   params: [
     text('text', 'Text', "'98  7 14"),
     choice('style', 'Style', ['Film date', 'Camcorder', 'Digital']),

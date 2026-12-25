@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const coreIds = ['halo', 'disposable', 'camcorder', 'digicam'];
+import { cores } from '../../src/cores';
+
+const coreIds = cores.map((c) => c.id);
 
 /** Runs inside the page: the dev server lets a test import the engine without shipping a hook. */
 async function setup(page: Page) {
@@ -13,8 +15,10 @@ const render = (page: Page, core: string, mode: 'tiles' | 'small') =>
     const load = (path: string) => import(/* @vite-ignore */ path);
     const { Engine } = await load('/src/engine/engine.ts');
     const { createDoc } = await load('/src/document/document.ts');
-    const { scalePhoto } = await load('/src/document/photo.ts');
+    const { scalePhoto, photoDrawer } = await load('/src/document/photo.ts');
+    const { noCrop } = await load('/src/document/crop.ts');
     const photo = await createImageBitmap(await (await fetch('/sample.jpg')).blob());
+    const draw = photoDrawer(photo, noCrop(), photo.width, photo.height);
     const engine = new Engine(document.createElement('canvas'));
     engine.setSource(scalePhoto(photo, 600, 399));
     const layers = createDoc(core).layers;
@@ -25,15 +29,16 @@ const render = (page: Page, core: string, mode: 'tiles' | 'small') =>
       return { mean: sum / a.length, worst };
     };
     if (mode === 'tiles') {
-      const whole = await engine.export(photo, photo.width, photo.height, layers, 1, { tile: 4096 });
-      const tiled = await engine.export(photo, photo.width, photo.height, layers, 1, { tile: 300 });
+      const whole = await engine.export(draw, photo.width, photo.height, layers, 1, { tile: 4096 });
+      const tiled = await engine.export(draw, photo.width, photo.height, layers, 1, { tile: 300 });
       return compare(pixels(whole), pixels(tiled));
     }
     // An export at preview size must equal the preview. A larger one, shrunk, must stay close to it.
     engine.render(layers, { intensity: 1, split: 0 });
-    const preview = scalePhoto(engine.canvas, 150, 100);
-    const big = await engine.export(photo, photo.width, photo.height, layers, 1);
-    return compare(pixels(preview), pixels(scalePhoto(big, 150, 100)));
+    const small = [Math.round(engine.canvas.width / 4), Math.round(engine.canvas.height / 4)];
+    const preview = scalePhoto(engine.canvas, ...small);
+    const big = await engine.export(draw, photo.width, photo.height, layers, 1);
+    return compare(pixels(preview), pixels(scalePhoto(big, ...small)));
   }, { core, mode });
 
 for (const core of coreIds) {
@@ -86,4 +91,37 @@ test('dragging a setting gives the same picture as rendering from scratch', asyn
     });
   });
   expect(same).toEqual(same.map(() => true));
+});
+
+test('lowering the intensity keeps text solid', async ({ page }) => {
+  await setup(page);
+  const { text, atZero, brightest } = await page.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path);
+    const { Engine } = await load('/src/engine/engine.ts');
+    const { createDoc } = await load('/src/document/document.ts');
+    const grey = document.createElement('canvas');
+    grey.width = 600; grey.height = 400;
+    const g = grey.getContext('2d')!;
+    g.fillStyle = '#555';
+    g.fillRect(0, 0, 600, 400);
+    const engine = new Engine(document.createElement('canvas'));
+    engine.setSource(grey);
+    const layers = createDoc('camcorder').layers;
+    const at = (list: unknown[], intensity: number) => {
+      engine.render(list, { intensity, split: 0 });
+      const c = document.createElement('canvas');
+      c.width = 600; c.height = 400;
+      const x = c.getContext('2d')!;
+      x.drawImage(engine.canvas, 0, 0);
+      return [...x.getImageData(20, 340, 300, 40).data];
+    };
+    return {
+      text: at(layers.filter((l: any) => l.effect === 'stamp'), 1),
+      atZero: at(layers, 0),
+      brightest: [0.1, 0.3, 0.6].map((k) => Math.max(...at(layers, k).filter((_, i) => i % 4 === 1))),
+    };
+  });
+  expect(Math.max(...text)).toBeGreaterThan(230);
+  expect(Math.max(...text.map((v, i) => Math.abs(v - atZero[i])))).toBeLessThanOrEqual(1);
+  for (const value of brightest) expect(value).toBeGreaterThan(200);
 });

@@ -25,7 +25,7 @@ button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; box-shadow: 0 0 0 5px var(--lit); }
 
 .button {
-  min-height: 36px; padding: 0 14px; border: 1px solid transparent; border-radius: var(--radius);
+  flex: none; min-height: 36px; padding: 0 14px; border: 1px solid transparent; border-radius: var(--radius);
   background: transparent; font-weight: 550; white-space: nowrap;
 }
 .button:hover:not(:disabled) { background: var(--raised); }
@@ -40,12 +40,16 @@ button { cursor: pointer; }
 .field {
   min-height: 32px; padding: 0 8px; border: 1px solid #7a7a7a; border-radius: var(--radius); background: var(--lit);
 }
+input[type='checkbox'] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
+.check { display: flex; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (pointer: coarse) {
   .button { min-height: 44px; }
   .button.icon { width: 44px; }
   .field { min-height: 40px; font-size: 16px; }
+  .check { min-height: 40px; }
+  input[type='checkbox'] { width: 24px; height: 24px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

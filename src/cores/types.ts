@@ -7,6 +7,8 @@ export type RecipeLayer = {
   /** Defaults to the effect id. Needed when a recipe uses an effect twice. */
   key?: string;
   effect: string;
+  /** False for extras the core offers but does not start with. */
+  on?: boolean;
   opacity?: number;
   params?: Record<string, ParamValue>;
 };

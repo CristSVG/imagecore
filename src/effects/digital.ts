@@ -126,3 +126,20 @@ vec3 effect(vec2 uv, vec3 c) {
   return texture(uAux0, (i + 0.5 + f) / s).rgb;
 }`,
 };
+
+export const depth: EffectDef = {
+  id: 'depth', name: 'Color depth', group: 'Digital',
+  params: [
+    range('levels', 'Shades per channel', 24, 2, 64),
+    amount('dither', 'Dither', 0.5),
+    range('size', 'Dither size', 0.003, 0.001, 0.015, 1000, 1),
+  ],
+  shader: `
+uniform float u_levels, u_dither, u_size;
+const int B[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+vec3 effect(vec2 uv, vec3 c) {
+  ivec2 p = ivec2(floor(sq(uv) / u_size)) & 3;
+  float t = (float(B[p.y * 4 + p.x]) + 0.5) / 16.0 - 0.5, n = floor(u_levels) - 1.0;
+  return toL(clamp(floor(toS(c) * n + 0.5 + t * u_dither) / n, 0.0, 1.0));
+}`,
+};

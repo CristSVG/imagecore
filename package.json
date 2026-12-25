@@ -23,9 +23,21 @@
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^6.0.0",
+    "@fontsource/comfortaa": "^6.0.0",
+    "@fontsource/cormorant-upright": "^6.0.0",
+    "@fontsource/gochi-hand": "^6.0.0",
     "@fontsource/italiana": "^6.0.0",
+    "@fontsource/julius-sans-one": "^6.0.0",
     "@fontsource/lilita-one": "^6.0.0",
+    "@fontsource/megrim": "^6.0.0",
     "@fontsource/michroma": "^6.0.0",
+    "@fontsource/overpass": "^6.0.0",
+    "@fontsource/parisienne": "^6.0.0",
+    "@fontsource/poiret-one": "^6.0.0",
+    "@fontsource/rock-salt": "^6.0.0",
+    "@fontsource/shrikhand": "^6.0.0",
+    "@fontsource/silkscreen": "^6.0.0",
+    "@fontsource/special-elite": "^6.0.0",
     "@fontsource/vt323": "^6.0.0"
   }
 }

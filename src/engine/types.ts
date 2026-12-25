@@ -37,13 +37,19 @@ export type AuxTools = {
 export type EffectDef = {
   id: string;
   name: string;
-  group: 'Light' | 'Color' | 'Glow' | 'Lens' | 'Film' | 'Tape' | 'Digital' | 'Finish';
+  group: 'Light' | 'Color' | 'Glow' | 'Lens' | 'Film' | 'Tape' | 'Digital' | 'Shine' | 'Finish';
   params: ParamDef[];
   /** GLSL defining vec3 effect(vec2 uv, vec3 c). Each parameter is a uniform named u_<key>. */
   shader: string;
   /** Up to two helper textures (uAux0, uAux1), always built from the whole picture at preview
    *  size. An export reuses them for every tile, so wide effects match and have no seams. */
   aux?(input: Tex, params: Params, tools: AuxTools): Tex[];
+  /** Text and frames: stays solid when the look's intensity is lowered. */
+  overlay?: boolean;
+  /** Drawn around the finished photo rather than within the stack. See frame.ts. */
+  frame?: boolean;
+  /** Set by the editor from the photo, so it is not offered as a setting. */
+  hidden?: boolean;
   /** How far the shader reads from its own pixel, as a fraction of the long side. */
   reach?(params: Params): number;
 };

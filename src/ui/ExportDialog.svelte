@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { ExportFormat } from '../document/photo';
-  import { fitWithin } from '../engine/tiles';
   import type { Editor } from './editor.svelte';
   import Slider from './Slider.svelte';
 
@@ -14,9 +13,9 @@
   let progress = $state<number | null>(null);
   let error = $state('');
 
-  const photo = $derived(editor.photo!);
-  const sides = $derived([0, 4096, 2048, 1080].filter((s) => s < Math.max(photo.w, photo.h)));
-  const size = $derived(side ? fitWithin(photo.w, photo.h, side) : { w: photo.w, h: photo.h });
+  const long = $derived(Math.max(editor.exportSize(0).whole.w, editor.exportSize(0).whole.h));
+  const sides = $derived([0, 4096, 2048, 1080].filter((s) => s < long));
+  const size = $derived(editor.exportSize(side).whole);
 
   const probe = document.createElement('canvas');
   probe.width = probe.height = 1;
@@ -28,7 +27,7 @@
     error = '';
     progress = 0;
     try {
-      await editor.exportPhoto(size.w, size.h, format, quality, (p) => (progress = p));
+      await editor.exportPhoto(side, format, quality, (p) => (progress = p));
       dialog.close();
     } catch (e) {
       error = (e as Error).message;
@@ -43,7 +42,7 @@
   <div class="line">
     <label for="export-size">Size</label>
     <select id="export-size" class="field" bind:value={side}>
-      {#each sides as s (s)}<option value={s}>{s ? `${s} px long side` : 'Original size'}</option>{/each}
+      {#each sides as s (s)}<option value={s}>{s ? `${s} px long side` : 'Full size'}</option>{/each}
     </select>
   </div>
   <div class="line">

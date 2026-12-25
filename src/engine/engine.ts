@@ -1,10 +1,15 @@
 import { effects } from '../effects';
+import { findFrame, frameLayout } from './frame';
 import { COMPOSITE, COPY, effectShader, GAUSS, HALVE, passShader, VERTEX } from './glsl';
-import { planTiles, type Rect } from './tiles';
+import { planTiles, withMargin, type Rect } from './tiles';
 import type { AuxTools, EffectDef, Layer, Tex, Uniforms, UniformValue } from './types';
 
 type Program = { program: WebGLProgram; locations: Map<string, WebGLUniformLocation | null> };
+/** `split` shows the original left of that point, 0..1 across the finished picture; 1 shows only it. */
 export type View = { intensity: number; split: number };
+/** Draws the part of the full-size photo that `rect` covers onto a canvas of that size. */
+export type DrawPhoto = (context: CanvasRenderingContext2D, rect: Rect) => void;
+type Parts = { orig: Tex; base: Tex; look: Tex };
 /** Where a texture sits in the whole image, whose size is `full`. */
 type Region = { rect: Rect; full: { w: number; h: number } };
 
@@ -22,6 +27,8 @@ export class Engine {
   private pool: Tex[] = [];
   private source: Tex | null = null;
   private result: Tex | null = null;
+  /** The original with its text on, which a lowered intensity fades toward. */
+  private base: { key: string; tex: Tex } | null = null;
   private keys: string[] = [];
   /** The picture as it enters the layer being edited, so a drag skips the layers before it. */
   private checkpoint: { count: number; tex: Tex } | null = null;
@@ -41,8 +48,6 @@ export class Engine {
     this.pool.forEach((t) => this.destroy(t));
     this.pool = [];
     this.source = this.uploadTexture(image);
-    this.canvas.width = image.width;
-    this.canvas.height = image.height;
   }
 
   render(layers: Layer[], view: View) {
@@ -73,19 +78,33 @@ export class Engine {
       this.result = current;
       this.keys = keys;
     }
-    this.composite(this.source, this.result, view, null, this.canvas.width, this.canvas.height);
+    const { w, h } = this.source;
+    const frame = findFrame(layers);
+    const out = frameLayout(frame?.params, w, h);
+    if (this.canvas.width !== out.w || this.canvas.height !== out.h) {
+      this.canvas.width = out.w;
+      this.canvas.height = out.h;
+    }
+    const region = { rect: { x: 0, y: 0, w, h }, full: { w, h } };
+    const base = view.intensity < 1 ? this.updateBase(active, region) : this.source;
+    this.composite(
+      { orig: this.source, base, look: this.result }, view, frame, region,
+      { x: -out.x, y: -out.y, w: out.w, h: out.h }, [0, 1], null,
+    );
   }
 
-  /** Renders at full size, tile by tile. `image` must already be w by h pixels. */
+  /** Renders at full size, tile by tile. `w` and `h` are the photo's, without a frame. */
   async export(
-    image: CanvasImageSource, w: number, h: number, layers: Layer[], intensity: number,
+    drawPhoto: DrawPhoto, w: number, h: number, layers: Layer[], intensity: number,
     options: { tile?: number; onProgress?: (done: number) => void } = {},
   ): Promise<HTMLCanvasElement> {
     if (!this.source) throw new Error('No picture is open');
     const active = visible(layers);
+    const frame = findFrame(layers);
+    const layout = frameLayout(frame?.params, w, h);
     const out = document.createElement('canvas');
-    out.width = w;
-    out.height = h;
+    out.width = layout.w;
+    out.height = layout.h;
     const ctx = out.getContext('2d');
     if (!ctx) throw new Error('Canvas too large');
 
@@ -93,42 +112,36 @@ export class Engine {
     try {
       const { w: pw, h: ph } = this.source;
       const whole = { rect: { x: 0, y: 0, w: pw, h: ph }, full: { w: pw, h: ph } };
-      let current = this.source;
-      for (const layer of active) {
-        const def = effects[layer.effect];
-        const aux = this.buildAux(def, layer, current);
-        auxes.push(aux);
-        const next = this.runLayer(def, layer, current, aux, whole);
-        if (current !== this.source) this.release(current);
-        current = next;
-      }
-      if (current !== this.source) this.release(current);
+      this.release(this.runStack(active, this.source, whole, (aux) => auxes.push(aux)));
 
       const reach = active.reduce((sum, l) => sum + (effects[l.effect].reach?.(l.params) ?? 0), 0);
       const margin = Math.ceil(reach * Math.max(w, h)) + 2 * active.length;
       const size = Math.max(256, Math.min(options.tile ?? 2048, this.maxTexture - 2 * margin));
-      const tiles = planTiles(w, h, size, margin);
+      const tiles = planTiles(layout.w, layout.h, size);
       const scratch = document.createElement('canvas');
       const sctx = scratch.getContext('2d')!;
 
-      for (const [n, { inner, outer }] of tiles.entries()) {
-        scratch.width = outer.w;
-        scratch.height = outer.h;
-        sctx.fillStyle = '#fff';
-        sctx.fillRect(0, 0, outer.w, outer.h);
-        sctx.drawImage(image, outer.x, outer.y, outer.w, outer.h, 0, 0, outer.w, outer.h);
-        const original = this.uploadTexture(scratch);
-        const region = { rect: outer, full: { w, h } };
-        let tile = original;
-        active.forEach((layer, i) => {
-          const next = this.runLayer(effects[layer.effect], layer, tile, auxes[i], region);
-          if (tile !== original) this.release(tile);
-          tile = next;
-        });
-        const pixels = this.readComposite(original, tile, intensity, region, inner);
-        ctx.putImageData(pixels, inner.x, inner.y);
-        if (tile !== original) this.release(tile);
-        this.destroy(original);
+      for (const [n, tile] of tiles.entries()) {
+        const view = { ...tile, x: tile.x - layout.x, y: tile.y - layout.y };
+        const rect = withMargin(view, margin, w, h);
+        scratch.width = rect.w;
+        scratch.height = rect.h;
+        drawPhoto(sctx, rect);
+        const orig = this.uploadTexture(scratch);
+        const region = { rect, full: { w, h } };
+        const run = (use: (l: Layer) => boolean) => active.reduce((tex, layer, i) => {
+          if (!use(layer)) return tex;
+          const next = this.runLayer(effects[layer.effect], layer, tex, auxes[i], region);
+          if (tex !== orig) this.release(tex);
+          return next;
+        }, orig);
+        const look = run(() => true);
+        const base = intensity < 1 ? run(isOverlay) : orig;
+        const across = [tile.x / layout.w, tile.w / layout.w];
+        ctx.putImageData(this.read({ orig, base, look }, intensity, frame, region, view, across), tile.x, tile.y);
+        if (look !== orig) this.release(look);
+        if (base !== orig) this.release(base);
+        this.destroy(orig);
         options.onProgress?.((n + 1) / tiles.length);
         await new Promise((r) => setTimeout(r));
       }
@@ -138,23 +151,15 @@ export class Engine {
     }
   }
 
-  /** Renders another small picture without disturbing the open one. */
+  /** Renders another small picture, without its frame, leaving the open one alone. */
   thumbnail(image: HTMLCanvasElement, layers: Layer[]): ImageData {
     const source = this.uploadTexture(image);
     const rect = { x: 0, y: 0, w: image.width, h: image.height };
     const region = { rect, full: { w: rect.w, h: rect.h } };
-    let current = source;
-    for (const layer of visible(layers)) {
-      const def = effects[layer.effect];
-      const aux = this.buildAux(def, layer, current);
-      const next = this.runLayer(def, layer, current, aux, region);
-      this.release(...aux);
-      if (current !== source) this.release(current);
-      current = next;
-    }
-    const pixels = this.readComposite(source, current, 1, region, rect);
-    if (current !== source) this.release(current);
-    this.destroy(source);
+    const look = this.runStack(visible(layers), source, region, (aux) => this.release(...aux));
+    const pixels = this.read({ orig: source, base: source, look }, 1, undefined, region, rect, [0, 1]);
+    this.release(look);
+    if (look !== source) this.destroy(source);
     return pixels;
   }
 
@@ -168,6 +173,36 @@ export class Engine {
     this.result = null;
     this.keys = [];
     this.dropCheckpoint();
+    this.dropBase();
+  }
+
+  private dropBase() {
+    if (this.base && this.base.tex !== this.source) this.release(this.base.tex);
+    this.base = null;
+  }
+
+  private updateBase(active: Layer[], region: Region): Tex {
+    const overlays = active.filter(isOverlay);
+    const key = JSON.stringify(overlays);
+    if (this.base?.key !== key) {
+      this.dropBase();
+      this.base = { key, tex: this.runStack(overlays, this.source!, region, (aux) => this.release(...aux)) };
+    }
+    return this.base!.tex;
+  }
+
+  /** Runs layers in order. Each layer's helper textures go to `onAux` once it has been drawn. */
+  private runStack(layers: Layer[], input: Tex, region: Region, onAux: (aux: Tex[]) => void): Tex {
+    let current = input;
+    for (const layer of layers) {
+      const def = effects[layer.effect];
+      const aux = this.buildAux(def, layer, current);
+      const next = this.runLayer(def, layer, current, aux, region);
+      onAux(aux);
+      if (current !== input) this.release(current);
+      current = next;
+    }
+    return current;
   }
 
   private dropCheckpoint() {
@@ -188,37 +223,39 @@ export class Engine {
       uOpacity: layer.opacity,
     };
     aux.forEach((t, i) => (uniforms[`uAux${i}`] = t));
-    for (const p of def.params) {
-      const v = layer.params[p.key];
-      if (p.type === 'text') continue;
-      uniforms[`u_${p.key}`] = p.type === 'color' ? hexToRgb(String(v)) : Number(v);
-    }
+    Object.assign(uniforms, settings(layer));
     const out = this.acquire(input.w, input.h);
     this.draw(effectShader(def.shader), uniforms, out);
     return out;
   }
 
-  private composite(orig: Tex, tex: Tex, view: View, into: Tex | null, w: number, h: number, region?: Region, inner?: Rect) {
-    const full = region?.full ?? { w, h };
+  /** Draws `view`, a rectangle in photo pixels that may reach out over the frame. */
+  private composite(
+    parts: Parts, { intensity, split }: View, frame: Layer | undefined, { rect, full }: Region,
+    view: Rect, across: number[], into: Tex | null,
+  ) {
     this.draw(passShader(COMPOSITE), {
-      uTex: tex,
-      uOrig: orig,
-      uTile: region ? tileUniform(region) : WHOLE,
-      uView: inner ? [inner.x / full.w, inner.y / full.h, inner.w / full.w, inner.h / full.h] : WHOLE,
+      ...(frame ? settings(frame) : {}),
+      uFramed: frame ? 1 : 0,
+      uTex: parts.look,
+      uBase: parts.base,
+      uOrig: parts.orig,
+      uTile: tileUniform({ rect, full }),
+      uView: [view.x / full.w, view.y / full.h, view.w / full.w, view.h / full.h],
+      uOutX: across,
       uRes: [full.w, full.h],
-      uIntensity: view.intensity,
-      uSplit: view.split,
-    }, into, w, h);
+      uIntensity: intensity,
+      uSplit: split,
+    }, into, view.w, view.h);
   }
 
-  private readComposite(orig: Tex, tex: Tex, intensity: number, region: Region, inner: Rect): ImageData {
+  private read(parts: Parts, intensity: number, frame: Layer | undefined, region: Region, view: Rect, across: number[]): ImageData {
     const { gl } = this;
-    const target = this.createTexture(inner.w, inner.h, gl.RGBA8);
-    this.composite(orig, tex, { intensity, split: 0 }, target, inner.w, inner.h, region, inner);
-    const image = new ImageData(inner.w, inner.h);
-    const bytes = new Uint8Array(image.data.buffer);
+    const target = this.createTexture(view.w, view.h, gl.RGBA8);
+    this.composite(parts, { intensity, split: 0 }, frame, region, view, across, target);
+    const image = new ImageData(view.w, view.h);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
-    gl.readPixels(0, 0, inner.w, inner.h, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+    gl.readPixels(0, 0, view.w, view.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(image.data.buffer));
     this.destroy(target);
     return image;
   }
@@ -324,6 +361,7 @@ export class Engine {
 
   private release(...textures: Tex[]) {
     for (const t of textures) {
+      if (t === this.source) continue;
       if (!t.fbo) { this.destroy(t); continue; }
       this.pool.push(t);
       if (this.pool.length > POOL_LIMIT) this.destroy(this.pool.shift()!);
@@ -366,6 +404,16 @@ export class Engine {
   }
 }
 
-const visible = (layers: Layer[]) => layers.filter((l) => l.on && l.opacity > 0);
+const visible = (layers: Layer[]) => layers.filter((l) => l.on && l.opacity > 0 && !effects[l.effect].frame);
+const isOverlay = (layer: Layer) => !!effects[layer.effect].overlay;
+
+const settings = (layer: Layer): Uniforms => Object.fromEntries(
+  effects[layer.effect].params
+    .filter((p) => p.type !== 'text')
+    .map((p) => {
+      const v = layer.params[p.key];
+      return [`u_${p.key}`, p.type === 'color' ? hexToRgb(String(v)) : Number(v)];
+    }),
+);
 
 const tileUniform = ({ rect, full }: Region) => [rect.x / full.w, rect.y / full.h, rect.w / full.w, rect.h / full.h];

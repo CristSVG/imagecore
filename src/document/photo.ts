@@ -1,4 +1,5 @@
-import { fitWithin } from '../engine/tiles';
+import type { DrawPhoto } from '../engine/engine';
+import { cropMatrix, noCrop, type Crop } from './crop';
 
 export type Photo = { image: ImageBitmap; name: string; w: number; h: number };
 
@@ -17,34 +18,50 @@ export async function openPhoto(file: Blob, name: string): Promise<Photo> {
   }
 }
 
-/** Draws the photo at a size, on white. Halves repeatedly first, which keeps fine detail clean. */
-export function scalePhoto(image: CanvasImageSource & { width: number; height: number }, w: number, h: number): HTMLCanvasElement {
-  let from: CanvasImageSource = image;
-  let { width, height } = image;
-  while (width / 2 > w && height / 2 > h) {
-    width = Math.ceil(width / 2);
-    height = Math.ceil(height / 2);
-    from = draw(from, width, height);
+type Picture = CanvasImageSource & { width: number; height: number };
+
+/** Shrinks by halves until one more would go below w by h, which keeps fine detail clean. */
+function halve(image: Picture, w: number, h: number): Picture {
+  let from = image;
+  while (from.width / 2 > w && from.height / 2 > h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(from.width / 2);
+    canvas.height = Math.ceil(from.height / 2);
+    const g = canvas.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(from, 0, 0, canvas.width, canvas.height);
+    from = canvas;
   }
-  return draw(from, w, h);
+  return from;
 }
 
-export const fitPhoto = (photo: Photo, longSide: number) => {
-  const { w, h } = fitWithin(photo.w, photo.h, longSide);
-  return scalePhoto(photo.image, w, h);
-};
+/** Returns a function that draws any part of the cropped photo at w by h, on white. */
+export function photoDrawer(image: Picture, crop: Crop, w: number, h: number): DrawPhoto {
+  const turned = crop.turns % 2 ? { w: h, h: w } : { w, h };
+  const wide = crop.turns % 2 ? crop.h : crop.w, tall = crop.turns % 2 ? crop.w : crop.h;
+  const from = halve(image, turned.w / wide, turned.h / tall);
+  const matrix = cropMatrix(crop, from.width, from.height, w, h);
+  return (g, rect) => {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, rect.w, rect.h);
+    const [a, b, c, d, e, f] = matrix;
+    g.setTransform(a, b, c, d, e - rect.x, f - rect.y);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(from, 0, 0);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  };
+}
 
-function draw(from: CanvasImageSource, w: number, h: number) {
+export function drawPhoto(image: Picture, crop: Crop, w: number, h: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
-  const g = canvas.getContext('2d')!;
-  g.fillStyle = '#fff';
-  g.fillRect(0, 0, w, h);
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(from, 0, 0, w, h);
+  photoDrawer(image, crop, w, h)(canvas.getContext('2d')!, { x: 0, y: 0, w, h });
   return canvas;
 }
+
+export const scalePhoto = (image: Picture, w: number, h: number) => drawPhoto(image, noCrop(), w, h);
 
 export type ExportFormat = 'image/jpeg' | 'image/png' | 'image/webp';
 export const extensions: Record<ExportFormat, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };

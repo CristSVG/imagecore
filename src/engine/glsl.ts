@@ -108,14 +108,28 @@ vec4 frag(vec2 uv) {
   return sum / total;
 }`;
 
-export const COMPOSITE = `uniform sampler2D uOrig;
-uniform float uIntensity; uniform float uSplit; uniform vec4 uView;
+export const COMPOSITE = `uniform sampler2D uOrig, uBase;
+uniform float uIntensity, uSplit, uFramed; uniform vec4 uView; uniform vec2 uOutX;
+uniform float u_corners, u_roughness, u_texture; uniform vec3 u_color;
 vec4 frag(vec2 v) {
   vec2 uv = uView.xy + v * uView.zw;
   vec2 t = (uv - uTile.xy) / uTile.zw;
-  vec3 a = toS(clamp(texture(uOrig, t).rgb, 0.0, 1.0));
+  // The look fades toward uBase, which already carries the text, so text never turns see-through.
+  vec3 a = toS(clamp(texture(uBase, t).rgb, 0.0, 1.0));
   vec3 b = toS(clamp(texture(uTex, t).rgb, 0.0, 1.0));
-  vec3 c = uv.x < uSplit ? a : mix(a, b, uIntensity);
-  vec3 n = hash3(ivec2(uv * uRes), 91.0);
-  return vec4(c + (n - 0.5) / 255.0 * step(0.001, uIntensity), 1.0);
+  bool original = uOutX.x + v.x * uOutX.y < uSplit;
+  vec3 c = original ? toS(clamp(texture(uOrig, t).rgb, 0.0, 1.0)) : mix(a, b, uIntensity);
+  vec3 n = hash3(ivec2(floor(uv * uRes)), 91.0) - 0.5;
+  if (!original) c += n / 255.0 * step(0.001, uIntensity);
+  if (uFramed > 0.5) {
+    float s = min(uRes.x, uRes.y), r = u_corners * 0.2 * s;
+    vec2 p = uv * uRes, q = abs(p - uRes * 0.5) - uRes * 0.5 + r;
+    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    vec2 w = p / s;
+    d += (noise3(w * 60.0, 3.0).x * 0.7 + noise3(w * 240.0, 4.0).x * 0.3) * u_roughness * 0.02 * s;
+    vec3 paper = u_color + (noise3(w * 300.0, 5.0).x - 0.5) * 0.07 * u_texture + (fbm(w * 5.0, 6.0) - 0.47) * 0.1 * u_texture;
+    paper *= 1.0 - 0.22 * exp(-max(d, 0.0) / (0.004 * s));
+    c = mix(c, paper, smoothstep(-0.75, 0.75, d));
+  }
+  return vec4(c, 1.0);
 }`;

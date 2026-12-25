@@ -4,6 +4,7 @@
   import { effects } from '../effects';
   import type { Layer } from '../engine/types';
   import type { Editor } from './editor.svelte';
+  import LockButton from './LockButton.svelte';
   import Slider from './Slider.svelte';
 
   let { editor, core, layer, index }: { editor: Editor; core: Core; layer: Layer; index: number } = $props();
@@ -25,6 +26,9 @@
       {effect.name}
       <svg class={{ open }} width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5" /></svg>
     </button>
+    {#if !effect.overlay && !effect.frame}
+      <LockButton label={effect.name} on={editor.lockedLayers.has(layer.key)} toggle={() => { if (!editor.lockedLayers.delete(layer.key)) editor.lockedLayers.add(layer.key); }} />
+    {/if}
   </div>
 
   <div class="body" id="{id}-body" hidden={!open}>
@@ -52,7 +56,7 @@
           </div>
         {/if}
       {/each}
-      <Slider label="Opacity" value={layer.opacity} min={0} max={1} base={recipeOpacity} show={100} onchange={(v) => (editor.doc.layers[index].opacity = v)} oncommit={commit} />
+      {#if !effect.frame}<Slider label="Opacity" value={layer.opacity} min={0} max={1} base={recipeOpacity} show={100} onchange={(v) => (editor.doc.layers[index].opacity = v)} oncommit={commit} />{/if}
     {/if}
   </div>
 </li>
@@ -60,7 +64,6 @@
 <style>
   li { border-top: 1px solid var(--line); }
   .row { display: flex; align-items: center; gap: 10px; }
-  input[type='checkbox'] { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
   .name { flex: 1; display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px; border: 0; background: none; text-align: left; font-weight: 550; }
   .name.off { color: var(--ink-soft); text-decoration: line-through; }
   svg { transition: transform 140ms ease-out; }
@@ -73,6 +76,5 @@
   @media (pointer: coarse) {
     .name { min-height: 46px; }
     .swatch { height: 38px; }
-    input[type='checkbox'] { width: 24px; height: 24px; }
   }
 </style>

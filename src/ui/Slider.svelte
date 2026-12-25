@@ -1,10 +1,14 @@
 <script lang="ts">
+  import LockButton from './LockButton.svelte';
+
   type Props = {
     label: string; value: number; min: number; max: number; base: number;
     show?: number; digits?: number;
+    /** Adds a lock that keeps Surprise me from moving this slider. */
+    lock?: { on: boolean; toggle: () => void };
     onchange: (value: number) => void; oncommit: () => void;
   };
-  let { label, value, min, max, base, show = 1, digits = 0, onchange, oncommit }: Props = $props();
+  let { label, value, min, max, base, show = 1, digits = 0, lock, onchange, oncommit }: Props = $props();
 
   const id = $props.id();
   const step = $derived(10 ** -digits);
@@ -25,7 +29,10 @@
 </script>
 
 <div class="slider">
-  <label for={id}>{label}</label>
+  <span class="head">
+    <label for={id}>{label}</label>
+    {#if lock}<LockButton {label} on={lock.on} toggle={lock.toggle} />{/if}
+  </span>
   {#if changed}
     <button class="reset" aria-label="Reset {label}" title="Reset" onclick={reset}>
       <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 2v3.5H6M2.8 5.2A5 5 0 1 1 2 8" /></svg>
@@ -43,7 +50,7 @@
 
 <style>
   .slider { display: grid; grid-template-columns: 1fr auto 58px; align-items: center; column-gap: 4px; }
-  label { grid-column: 1; }
+  .head { grid-column: 1; display: flex; align-items: center; gap: 2px; }
   .reset { grid-column: 2; display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-soft); }
   .reset:hover { background: var(--lit); }
   .number {
