@@ -1,6 +1,6 @@
 # Imagecore
 
-A photo editor built around "cores": ethereal and nostalgic looks made from real optics, film, tape and sensor effects that you can take apart and adjust. No AI, no accounts, no server. Photos never leave your browser.
+A photo editor built around "cores": ethereal, nostalgic, cozy, dark and surreal looks made from real optics, film, tape and sensor effects that you can take apart and adjust. No AI, no accounts, no server. Photos never leave your browser.
 
 Live at https://cristsvg.github.io/imagecore/. See [PLAN.md](PLAN.md) for what is coming.
 
@@ -22,7 +22,7 @@ npm run dev
 
 ## Add a core
 
-Create one file in `src/cores/` listing the effects, their settings, and the sliders that drive them, then add it to `src/cores/index.ts`. `npm test` checks that every setting exists and is in range.
+Create one file in `src/cores/` listing the effects, their settings, and the sliders that drive them, then add it to `src/cores/index.ts`. Its name can have its own font in `src/main.ts` and `src/ui/CoreStrip.svelte`. `npm test` checks that every setting exists and is in range.
 
 ## Add an effect
 

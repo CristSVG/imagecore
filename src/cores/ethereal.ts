@@ -107,3 +107,26 @@ export const reverie: Core = {
     { id: 'fade', label: 'Fade', drives: [drive('light', 'blacks', 0, 0.5), drive('vignette', 'amount', 0, 0.75)] },
   ],
 };
+
+export const siren: Core = {
+  id: 'siren', name: 'Siren', family: 'Ethereal',
+  about: 'Seen from under the surface: wavering light, teal depths, a shimmer of scales.',
+  layers: [
+    { effect: 'light', params: { exposure: -0.05, contrast: -0.05, highlights: -0.2, shadows: 0.2, blacks: 0.08 } },
+    { effect: 'color', params: { temperature: -0.3, tint: -0.1, saturation: -0.15 } },
+    { effect: 'split', params: { shadowColor: '#0c5c74', shadowAmount: 0.6, highlightColor: '#c4f4ea', highlightAmount: 0.35 } },
+    { effect: 'iridescence', params: { amount: 0.24, bands: 1.8, flow: 0.7, hue: 0.35, pastel: 0.6, seed: 8 } },
+    { effect: 'softFocus', params: { amount: 0.18, softness: 0.2, radius: 0.012 } },
+    { effect: 'caustics', params: { amount: 0.42, size: 0.3, sharpness: 0.22, fade: 0.5, color: '#c8fff2', seed: 4 } },
+    { effect: 'haze', params: { amount: 0.35, from: 1, reach: 0.6, drift: 0.4, color: '#1c6f86', seed: 3 } },
+    { effect: 'bubbles', params: { amount: 0.45, count: 18, size: 0.028, middle: 0.8, seed: 31 } },
+    { effect: 'vignette', params: { amount: 0.42, size: 0.4, softness: 0.85, color: '#04303f' } },
+  ],
+  vibes: [
+    { id: 'ripples', label: 'Ripples', drives: [drive('caustics', 'amount', 0, 1), drive('caustics', 'sharpness', 0, 0.7)] },
+    { id: 'depth', label: 'Depth', drives: [drive('haze', 'amount', 0, 0.8), drive('light', 'exposure', 0.25, -0.7), drive('vignette', 'amount', 0.1, 0.85)] },
+    { id: 'teal', label: 'Teal', drives: [drive('split', 'shadowAmount', 0.1, 1), drive('color', 'temperature', 0, -0.65)] },
+    { id: 'scales', label: 'Scales', drives: [drive('iridescence', 'amount', 0, 0.75), drive('iridescence', 'bands', 1, 4)] },
+    { id: 'bubbles', label: 'Bubbles', drives: [drive('bubbles', 'count', 1, 40), drive('bubbles', 'size', 0.02, 0.06)] },
+  ],
+};

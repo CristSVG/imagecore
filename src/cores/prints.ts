@@ -68,3 +68,31 @@ export const instant: Core = {
     { id: 'soft', label: 'Soft lens', drives: [drive('softFocus', 'softness', 0, 0.8), drive('softFocus', 'radius', 0.002, 0.01)] },
   ],
 };
+
+/** Black and white from one mix of red, green and blue light. */
+export const mono = (red: number, green: number, blue: number) =>
+  Object.fromEntries(['red', 'green', 'blue'].flatMap((to) => [[`${to}Red`, red], [`${to}Green`, green], [`${to}Blue`, blue]]));
+
+export const tintype: Core = {
+  id: 'tintype', name: 'Tintype', family: 'Nostalgic',
+  about: 'A long exposure on a hand-poured metal plate, blind to red and uneven at the edges.',
+  layers: [
+    { effect: 'mixer', params: mono(0.12, 0.43, 0.45) },
+    { effect: 'light', params: { exposure: 0.1, contrast: 0.3, highlights: -0.15, shadows: 0.05, blacks: 0.1 } },
+    { effect: 'clarity', params: { amount: 0.35, radius: 0.02 } },
+    { effect: 'edgeBlur', params: { amount: 0.9, size: 0.25, radius: 0.01 } },
+    { effect: 'develop', params: { amount: 0.5, size: 0.45, edges: 0.4, color: '#a8a39a', seed: 17 } },
+    { effect: 'gradientMap', params: { amount: 0.75, dark: '#120d0a', mid: '#84705a', bright: '#e9dfca', middle: 0.52 } },
+    { effect: 'vignette', params: { amount: 0.6, size: 0.35, softness: 0.7, color: '#0c0806' } },
+    { effect: 'dust', params: { dust: 0.4, hairs: 0.05, scratches: 0.3, dark: 0.6, seed: 23 } },
+    { effect: 'grain', params: { amount: 0.16, size: 0.0014, roughness: 0.6, color: 0 } },
+    { effect: 'frame', params: { width: 0.035, bottom: 0, corners: 0.12, roughness: 0.9, texture: 0.6, color: '#15100d' } },
+  ],
+  vibes: [
+    { id: 'plate', label: 'Hand-poured', drives: [drive('develop', 'amount', 0, 1), drive('develop', 'edges', 0, 1), drive('frame', 'roughness', 0, 1)] },
+    { id: 'brown', label: 'Brown tone', drives: [drive('gradientMap', 'amount', 0, 1)] },
+    { id: 'silver', label: 'Contrast', drives: [drive('light', 'contrast', -0.1, 0.75), drive('clarity', 'amount', 0, 0.8)] },
+    { id: 'lens', label: 'Old lens', drives: [drive('edgeBlur', 'radius', 0.002, 0.022), drive('vignette', 'amount', 0.1, 0.95)] },
+    { id: 'age', label: 'Age', drives: [drive('dust', 'dust', 0, 1), drive('dust', 'scratches', 0, 0.9)] },
+  ],
+};

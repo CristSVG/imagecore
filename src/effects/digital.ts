@@ -127,6 +127,40 @@ vec3 effect(vec2 uv, vec3 c) {
 }`,
 };
 
+const BAYER = `const int B[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+vec3 fewer(vec3 c, ivec2 p, float levels, float dither) {
+  float t = (float(B[p.y * 4 + p.x]) + 0.5) / 16.0 - 0.5, n = floor(levels) - 1.0;
+  return toL(clamp(floor(toS(c) * n + 0.5 + t * dither) / n, 0.0, 1.0));
+}`;
+
+export const pixelArt: EffectDef = {
+  id: 'pixelArt', name: 'Pixel art', group: 'Digital',
+  params: [
+    range('across', 'Pixels across', 160, 32, 480),
+    range('levels', 'Shades per channel', 6, 2, 32),
+    amount('dither', 'Dither', 0.7),
+  ],
+  aux(input, p, t) {
+    const k = Math.min(1, Math.round(Number(p.across)) / Math.max(t.w, t.h));
+    return [t.shrink(input, Math.max(1, Math.round(t.w * k)), Math.max(1, Math.round(t.h * k)))];
+  },
+  shader: `
+uniform float u_levels, u_dither;
+${BAYER}
+vec3 cell(ivec2 p, ivec2 size) {
+  p = clamp(p, ivec2(0), size - 1);
+  return fewer(texelFetch(uAux0, p, 0).rgb, p & 3, u_levels, u_dither);
+}
+vec3 effect(vec2 uv, vec3 c) {
+  // Cells rarely line up with the picture's own pixels, so edges are smoothed over exactly one of those.
+  ivec2 size = textureSize(uAux0, 0);
+  vec2 p = uv * vec2(size) - 0.5, i = floor(p);
+  vec2 f = clamp((p - i - 0.5) * uRes / vec2(size) + 0.5, 0.0, 1.0);
+  ivec2 at = ivec2(i);
+  return mix(mix(cell(at, size), cell(at + ivec2(1, 0), size), f.x), mix(cell(at + ivec2(0, 1), size), cell(at + 1, size), f.x), f.y);
+}`,
+};
+
 export const depth: EffectDef = {
   id: 'depth', name: 'Color depth', group: 'Digital',
   params: [
@@ -136,10 +170,9 @@ export const depth: EffectDef = {
   ],
   shader: `
 uniform float u_levels, u_dither, u_size;
-const int B[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+${BAYER}
 vec3 effect(vec2 uv, vec3 c) {
   ivec2 p = ivec2(floor(sq(uv) / u_size)) & 3;
-  float t = (float(B[p.y * 4 + p.x]) + 0.5) / 16.0 - 0.5, n = floor(u_levels) - 1.0;
-  return toL(clamp(floor(toS(c) * n + 0.5 + t * u_dither) / n, 0.0, 1.0));
+  return fewer(c, p, u_levels, u_dither);
 }`,
 };

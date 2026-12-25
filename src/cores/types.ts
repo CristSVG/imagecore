@@ -12,10 +12,12 @@ export type RecipeLayer = {
   opacity?: number;
   params?: Record<string, ParamValue>;
 };
+/** In the order they are shown. */
+export const families = ['Ethereal', 'Nostalgic', 'Cozy', 'Dark', 'Surreal'] as const;
 export type Core = {
   id: string;
   name: string;
-  family: 'Ethereal' | 'Nostalgic';
+  family: (typeof families)[number];
   /** One line on what the core does to a photo. */
   about: string;
   layers: RecipeLayer[];

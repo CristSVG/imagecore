@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cores, findCore } from '../cores';
+  import { cores, families, findCore } from '../cores';
   import type { Editor } from './editor.svelte';
   import Slider from './Slider.svelte';
   import Stack from './Stack.svelte';
@@ -10,7 +10,10 @@
   const empty = $derived(!editor.doc.layers.length);
   const name = $derived(core || editor.isSaved || empty ? editor.nameOf(editor.doc.look) : 'From scratch');
   const mix = $derived(editor.doc.mix);
-  const others = $derived([...editor.saved.map((s) => ({ id: s.id, name: s.look.name })), ...cores].filter((c) => c.id !== editor.doc.look));
+  const others = $derived([
+    { name: 'Yours', items: editor.saved.map((s) => ({ id: s.id, name: s.look.name })) },
+    ...families.map((name) => ({ name, items: cores.filter((c) => c.family === name) })),
+  ].map(({ name, items }) => ({ name, items: items.filter((c) => c.id !== editor.doc.look) })).filter((g) => g.items.length));
   const frame = $derived(editor.doc.layers.find((l) => l.effect === 'frame' && l.on));
   const commit = () => editor.commit();
   const textIndex = $derived(editor.doc.layers.findIndex((l) => l.effect === 'stamp'));
@@ -82,8 +85,12 @@
         <label for="{id}-mix">Blend with</label>
         <select id="{id}-mix" class="field" value={mix?.look ?? ''} onchange={(e) => editor.chooseMix(e.currentTarget.value)}>
           <option value="">Nothing</option>
-          {#each others as other (other.id)}<option value={other.id}>{other.name}</option>{/each}
-          {#if mix && !others.some((o) => o.id === mix.look)}<option value={mix.look}>{mix.name}</option>{/if}
+          {#each others as group (group.name)}
+            <optgroup label={group.name}>
+              {#each group.items as other (other.id)}<option value={other.id}>{other.name}</option>{/each}
+            </optgroup>
+          {/each}
+          {#if mix && !others.some((g) => g.items.some((o) => o.id === mix.look))}<option value={mix.look}>{mix.name}</option>{/if}
         </select>
       </div>
       {#if mix}

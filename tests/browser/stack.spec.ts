@@ -203,7 +203,7 @@ test('every frame style is different and exports without seams', async ({ page }
 test('an exported LUT gives the same colors as the effects it came from', async ({ page }) => {
   await setup(page);
   const r = await page.evaluate(() => {
-    const layers = [t.layer('light', { contrast: 0.3, exposure: 0.3 }), t.layer('split'), t.layer('dyeFade'), t.layer('curves', { red: '0,0.1 0.5,0.6 1,1' })];
+    const layers = [t.layer('light', { contrast: 0.3, exposure: 0.3 }), t.layer('split'), t.layer('dyeFade'), t.layer('gradientMap'), t.layer('mixer', { redGreen: 0.4, greenRed: 0.2 }), t.layer('curves', { red: '0,0.1 0.5,0.6 1,1' })];
     const table = t.parseCube(t.cubeText('Test "x"', 33, t.engine.colorTable(layers, 33)), 'x.cube');
     t.rememberLut(table);
     return { name: table.name, ...t.compare(t.show(layers), t.show([t.layer('lut', { table: table.id })])) };

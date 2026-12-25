@@ -48,6 +48,27 @@ Most filter apps give you a flat color tint and one strength slider. Imagecore d
 | Liminal | Empty, uncanny, half-familiar | Fluorescent yellow-green cast, flat light, low-res softness, haze |
 | Soft Grunge | 2010s blog | Matte blacks, teal/magenta fade, grain, slight desaturation |
 
+### Added after Release 4
+
+| Core | Family | Look |
+|---|---|---|
+| Siren | Ethereal | Underwater light, teal depths, shimmer, small bubbles |
+| Tintype | Nostalgic | Red-blind black and white on a hand-poured plate |
+| Cottage | Cozy | Window sun, sage greens, cream, pollen |
+| Golden Hour | Cozy | Low sun into the lens, amber haze |
+| Academia | Cozy | Dark wood, lamplight, muted colors |
+| Coquette | Cozy | Blush, hearts, pearls, scalloped card |
+| Noir | Dark | Hard black and white, light beams, heavy corners |
+| Gothic | Dark | Cold stone, fog, every color gone but red |
+| Neon Night | Dark | Magenta and cyan, glow, lens streaks |
+| Afterparty | Dark | Harsh flash, camera shake, club light leaks |
+| Dreamcore | Surreal | Candy colors, clouds, stars, soft focus |
+| Vaporwave | Surreal | Pink to cyan gradient, scanlines, color split |
+| Arcade | Surreal | Big dithered pixels in four greens |
+| Infrared | Surreal | False color: leaves turn crimson |
+
+These brought six new effects: gradient map, channel mixer, light rays, water light, floating lights and pixel art.
+
 Cores use descriptive names rather than camera and film trademarks. A new core is one data file, so more can be added without touching the engine.
 
 ## 3. Effects

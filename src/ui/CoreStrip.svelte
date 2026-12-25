@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { cores } from '../cores';
+  import { cores, families } from '../cores';
   import type { Editor } from './editor.svelte';
 
   let { editor }: { editor: Editor } = $props();
   const groups = $derived([
     { name: '', items: [{ id: '', name: 'Original' }] },
     ...(editor.saved.length ? [{ name: 'Yours', items: editor.saved.map((s) => ({ id: s.id, name: s.look.name })) }] : []),
-    ...(['Ethereal', 'Nostalgic'] as const).map((name) => ({ name, items: cores.filter((c) => c.family === name) })),
+    ...families.map((name) => ({ name, items: cores.filter((c) => c.family === name) })),
   ]);
 
   /** A mouse wheel only turns one way, so let it move the strip sideways. */
@@ -78,6 +78,20 @@
   .aero { font: 400 16px/24px Comfortaa, sans-serif; }
   .liminal { font: 400 15px/26px Overpass, sans-serif; }
   .soft-grunge { font: 400 11px/24px 'Rock Salt', cursive; }
+  .tintype { font: 400 15px/24px 'Rye', serif; }
+  .siren { font: 400 25px/24px 'Tangerine', cursive; }
+  .cottage { font: 400 23px/24px 'Amatic SC', cursive; }
+  .golden-hour { font: 400 18px/24px 'Yellowtail', cursive; }
+  .neon-night { font: 400 17px/24px 'Tilt Neon', sans-serif; }
+  .academia { font: 400 18px/24px 'IM Fell English SC', serif; }
+  .coquette { font: 400 22px/24px 'Pinyon Script', cursive; }
+  .noir { font: 400 18px/24px 'Limelight', serif; }
+  .gothic { font: 400 21px/24px 'Pirata One', serif; }
+  .afterparty { font: 400 14px/24px 'Permanent Marker', cursive; }
+  .dreamcore { font: 400 19px/24px 'Chicle', serif; }
+  .vaporwave { font: 400 12px/24px 'Syncopate', sans-serif; }
+  .arcade { font: 400 12px/24px 'Press Start 2P', monospace; }
+  .infrared { font: 400 14px/24px 'Major Mono Display', monospace; }
   .halo { font-family: Italiana, serif; font-size: 21px; font-weight: 400; }
   .disposable { font-family: 'Lilita One', sans-serif; font-size: 16px; font-weight: 400; }
   .camcorder { font-family: VT323, monospace; font-size: 21px; font-weight: 400; }
@@ -93,5 +107,10 @@
     .sunfaded, .home-movie { font-size: 12px; }
     .flip-phone { font-size: 11px; }
     .soft-grunge { font-size: 9px; }
+    .afterparty, .infrared { font-size: 12px; }
+    .vaporwave { font-size: 10px; }
+    .arcade { font-size: 10px; }
+    .academia, .golden-hour { font-size: 16px; }
+    .neon-night { font-size: 15px; }
   }
 </style>
